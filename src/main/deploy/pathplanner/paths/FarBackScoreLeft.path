@@ -1,0 +1,54 @@
+{
+  "version": "2025.0",
+  "waypoints": [
+    {
+      "anchor": {
+        "x": 1.6802494920468891,
+        "y": 7.394656621149391
+      },
+      "prevControl": null,
+      "nextControl": {
+        "x": 2.2710705202684904,
+        "y": 6.929564522398707
+      },
+      "isLocked": false,
+      "linkedName": "FarPickUp"
+    },
+    {
+      "anchor": {
+        "x": 3.837561470731121,
+        "y": 5.5360635703562275
+      },
+      "prevControl": {
+        "x": 3.261116756129933,
+        "y": 6.032352891483272
+      },
+      "nextControl": null,
+      "isLocked": false,
+      "linkedName": "FarBackScore"
+    }
+  ],
+  "rotationTargets": [],
+  "constraintZones": [],
+  "pointTowardsZones": [],
+  "eventMarkers": [],
+  "globalConstraints": {
+    "maxVelocity": 4.572,
+    "maxAcceleration": 5.4,
+    "maxAngularVelocity": 500.0,
+    "maxAngularAcceleration": 720.0,
+    "nominalVoltage": 12.0,
+    "unlimited": false
+  },
+  "goalEndState": {
+    "velocity": 0,
+    "rotation": -59.99924644829076
+  },
+  "reversed": false,
+  "folder": null,
+  "idealStartingState": {
+    "velocity": 0,
+    "rotation": -53.13010235415593
+  },
+  "useDefaultConstraints": true
+}

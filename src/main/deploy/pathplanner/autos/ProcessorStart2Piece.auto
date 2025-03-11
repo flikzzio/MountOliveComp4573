@@ -1,0 +1,67 @@
+{
+  "version": "2025.0",
+  "command": {
+    "type": "sequential",
+    "data": {
+      "commands": [
+        {
+          "type": "named",
+          "data": {
+            "name": "GyroSet"
+          }
+        },
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ProcessorStartRightScore"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "AlignRight"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "ScoreHigh"
+          }
+        },
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ProcessorSidePickUp"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "PickUp"
+          }
+        },
+        {
+          "type": "path",
+          "data": {
+            "pathName": "ProcessorSideScore"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "AlignRight"
+          }
+        },
+        {
+          "type": "named",
+          "data": {
+            "name": "ScoreHigh"
+          }
+        }
+      ]
+    }
+  },
+  "resetOdom": true,
+  "folder": null,
+  "choreoAuto": false
+}
