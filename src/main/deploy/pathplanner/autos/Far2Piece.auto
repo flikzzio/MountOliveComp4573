@@ -5,12 +5,6 @@
     "data": {
       "commands": [
         {
-          "type": "named",
-          "data": {
-            "name": "GyroSet"
-          }
-        },
-        {
           "type": "path",
           "data": {
             "pathName": "FarStartLeftScore"

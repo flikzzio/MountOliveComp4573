@@ -25,7 +25,7 @@ public class Shooter extends SubsystemBase {
         moveShooter(0.125,1);
     }
     public void shooterOut() {
-        moveShooter(-0.25,1);
+        moveShooter(-0.5,1);
     }
     public void troughShot(){
         moveShooter(0.25,0.2);

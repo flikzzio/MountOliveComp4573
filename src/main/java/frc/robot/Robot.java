@@ -114,7 +114,7 @@ public class Robot extends TimedRobot
     System.out.println("Auto selected: " + m_autoSelected);
     
     m_autonomousCommand = m_robotContainer.getAutonomousCommand();
-
+    System.out.println("Auto command: " + m_autonomousCommand.getName());
     // schedule the autonomous command (example)
     if (m_autonomousCommand != null)
     {

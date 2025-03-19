@@ -38,6 +38,7 @@ import static edu.wpi.first.units.Units.Meter;
 import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj.smartdashboard.Field2d;
+import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 import edu.wpi.first.wpilibj2.command.Command;
 import edu.wpi.first.wpilibj2.command.Commands;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
@@ -46,7 +47,6 @@ import frc.robot.Constants;
 import swervelib.SwerveController;
 import swervelib.SwerveDrive;
 import swervelib.SwerveDriveTest;
-import swervelib.math.SwerveMath;
 import swervelib.parser.SwerveControllerConfiguration;
 import swervelib.parser.SwerveDriveConfiguration;
 import swervelib.parser.SwerveParser;
@@ -59,16 +59,21 @@ public class SwerveSubsystem extends SubsystemBase
   /**
    * Swerve drive object.
    */
-  private final SwerveDrive         swerveDrive;
+  private final SwerveDrive swerveDrive;
   /**
    * Enable vision odometry updates while driving.
    */
-  private final boolean             visionDriveTest     = false;
+  private final boolean visionDriveTest = false;
 
   private Field2d odomField = new Field2d();
-  /**
-   * PhotonVision class to keep an accurate odometry.
-   */
+  
+  // Parameters for smoother driving
+  private final double joystickDeadband = 0.1; // Adjust based on your controller sensitivity
+  private final double rotationDeadband = 0.12; // Slightly larger deadband for rotation
+  private ChassisSpeeds previousSpeeds = new ChassisSpeeds(0, 0, 0);
+  private final double accelerationLimit = 4.0; // m/s² limit
+  private final double rotationalAccelerationLimit = 8.0; // rad/s² limit
+  private final double dt = 0.02; // Assuming 50Hz update rate
 
   /**
    * Initialize {@link SwerveDrive} with the directory provided.
@@ -106,6 +111,10 @@ public class SwerveSubsystem extends SubsystemBase
       swerveDrive.stopOdometryThread();
     }
     setupPathPlanner();
+    
+    // Add tunable values to SmartDashboard
+    SmartDashboard.putNumber("Swerve/AccelLimit", accelerationLimit);
+    SmartDashboard.putNumber("Swerve/RotAccelLimit", rotationalAccelerationLimit);
   }
 
   /**
@@ -138,13 +147,51 @@ public class SwerveSubsystem extends SubsystemBase
     {
       swerveDrive.updateOdometry();
     }
-
-    
   }
 
   @Override
   public void simulationPeriodic()
   {
+  }
+
+  /**
+   * Applies acceleration limiting to make movements smoother
+   * 
+   * @param current The current chassis speeds
+   * @param target The target chassis speeds
+   * @return The limited chassis speeds
+   */
+  private ChassisSpeeds limitAcceleration(ChassisSpeeds current, ChassisSpeeds target) {
+    // Get any tuned values from SmartDashboard (optional)
+    double accelLimit = SmartDashboard.getNumber("Swerve/AccelLimit", accelerationLimit);
+    double rotAccelLimit = SmartDashboard.getNumber("Swerve/RotAccelLimit", rotationalAccelerationLimit);
+    
+    double vxDiff = target.vxMetersPerSecond - current.vxMetersPerSecond;
+    double vyDiff = target.vyMetersPerSecond - current.vyMetersPerSecond;
+    double omegaDiff = target.omegaRadiansPerSecond - current.omegaRadiansPerSecond;
+    
+    // Limit acceleration
+    double vxLimited = current.vxMetersPerSecond + 
+        Math.max(-accelLimit * dt, Math.min(accelLimit * dt, vxDiff));
+    double vyLimited = current.vyMetersPerSecond + 
+        Math.max(-accelLimit * dt, Math.min(accelLimit * dt, vyDiff));
+    double omegaLimited = current.omegaRadiansPerSecond + 
+        Math.max(-rotAccelLimit * dt, 
+                Math.min(rotAccelLimit * dt, omegaDiff));
+    
+    return new ChassisSpeeds(vxLimited, vyLimited, omegaLimited);
+  }
+
+  /**
+   * Helper method to apply deadband to joystick inputs
+   */
+  private double applyDeadband(double value, double deadband) {
+    if (Math.abs(value) < deadband) {
+        return 0.0;
+    }
+    
+    // Scale the remaining range from deadband to 1.0
+    return (value - Math.signum(value) * deadband) / (1.0 - deadband);
   }
 
   /**
@@ -220,16 +267,6 @@ public class SwerveSubsystem extends SubsystemBase
   }
 
   /**
-   * Aim the robot at the target returned by PhotonVision.
-   *
-   * @return A {@link Command} which will run the alignment.
-   */
-  {
-
-    
-  }
-
-  /**
    * Get the path follower with events.
    *
    * @param pathName PathPlanner path name.
@@ -249,12 +286,12 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public Command driveToPose(Pose2d pose)
   {
-// Create the constraints to use while pathfinding
+    // Create the constraints to use while pathfinding
     PathConstraints constraints = new PathConstraints(
         swerveDrive.getMaximumChassisVelocity(), 4.0,
         swerveDrive.getMaximumChassisAngularVelocity(), Units.degreesToRadians(720));
 
-// Since AutoBuilder is configured, we can use it to build pathfinding commands
+    // Since AutoBuilder is configured, we can use it to build pathfinding commands
     return AutoBuilder.pathfindToPose(
         pose,
         constraints,
@@ -315,9 +352,7 @@ public class SwerveSubsystem extends SubsystemBase
       DriverStation.reportError(e.toString(), true);
     }
     return Commands.none();
-
   }
-
 
   /**
    * Command to characterize the robot drive motors using SysId
@@ -386,30 +421,57 @@ public class SwerveSubsystem extends SubsystemBase
 
   /**
    * Command to drive the robot using translative values and heading as angular velocity.
+   * Improved with input smoothing and deadband handling.
    *
-   * @param translationX     Translation in the X direction. Cubed for smoother controls.
-   * @param translationY     Translation in the Y direction. Cubed for smoother controls.
-   * @param angularRotationX Angular velocity of the robot to set. Cubed for smoother controls.
+   * @param translationX     Translation in the X direction.
+   * @param translationY     Translation in the Y direction.
+   * @param angularRotationX Angular velocity of the robot to set.
    * @return Drive command.
    */
   public Command driveCommand(DoubleSupplier translationX, DoubleSupplier translationY, DoubleSupplier angularRotationX)
   {
     return run(() -> {
-      // Make the robot move
-      swerveDrive.drive(SwerveMath.scaleTranslation(new Translation2d(
-                            translationX.getAsDouble() * swerveDrive.getMaximumChassisVelocity(),
-                            translationY.getAsDouble() * swerveDrive.getMaximumChassisVelocity()), 0.8),
-                        Math.pow(angularRotationX.getAsDouble(), 3) * swerveDrive.getMaximumChassisAngularVelocity(),
-                        true,
-                        false);
+      // Apply deadband and smoothing to joystick inputs
+      double xInput = applyDeadband(translationX.getAsDouble(), joystickDeadband);
+      double yInput = applyDeadband(translationY.getAsDouble(), joystickDeadband);
+      double rotInput = applyDeadband(angularRotationX.getAsDouble(), rotationDeadband);
+      
+      // Apply input smoothing function - modified cubic function for better low-speed control
+      xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
+      yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
+      rotInput = Math.signum(rotInput) * (0.2 * rotInput + 0.8 * Math.pow(Math.abs(rotInput), 3));
+
+      // Calculate target chassis speeds
+      Translation2d translationTarget = new Translation2d(
+          xInput * swerveDrive.getMaximumChassisVelocity(),
+          yInput * swerveDrive.getMaximumChassisVelocity());
+      
+      double rotationTarget = rotInput * swerveDrive.getMaximumChassisAngularVelocity();
+      
+      // Use the acceleration limited drive method
+      ChassisSpeeds targetSpeeds = new ChassisSpeeds(
+          translationTarget.getX(), 
+          translationTarget.getY(), 
+          rotationTarget);
+      
+      ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, targetSpeeds);
+      previousSpeeds = limitedSpeeds;
+      
+      // Make the robot move with the smoothed, limited speeds
+      swerveDrive.drive(
+          new Translation2d(limitedSpeeds.vxMetersPerSecond, limitedSpeeds.vyMetersPerSecond),
+          limitedSpeeds.omegaRadiansPerSecond,
+          true,  // Field relative
+          false  // Open loop
+      );
     });
   }
 
   /**
    * Command to drive the robot using translative values and heading as a setpoint.
    *
-   * @param translationX Translation in the X direction. Cubed for smoother controls.
-   * @param translationY Translation in the Y direction. Cubed for smoother controls.
+   * @param translationX Translation in the X direction.
+   * @param translationY Translation in the Y direction.
    * @param headingX     Heading X to calculate angle of the joystick.
    * @param headingY     Heading Y to calculate angle of the joystick.
    * @return Drive command.
@@ -419,16 +481,31 @@ public class SwerveSubsystem extends SubsystemBase
   {
     // swerveDrive.setHeadingCorrection(true); // Normally you would want heading correction for this kind of control.
     return run(() -> {
+      // Apply deadband and smoothing to translation inputs
+      double xInput = applyDeadband(translationX.getAsDouble(), joystickDeadband);
+      double yInput = applyDeadband(translationY.getAsDouble(), joystickDeadband);
+      
+      // Apply input smoothing function
+      xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
+      yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
 
-      Translation2d scaledInputs = SwerveMath.scaleTranslation(new Translation2d(translationX.getAsDouble(),
-                                                                                 translationY.getAsDouble()), 0.8);
+      Translation2d scaledInputs = new Translation2d(xInput, yInput).times(0.8);
 
-      // Make the robot move
-      driveFieldOriented(swerveDrive.swerveController.getTargetSpeeds(scaledInputs.getX(), scaledInputs.getY(),
-                                                                      headingX.getAsDouble(),
-                                                                      headingY.getAsDouble(),
-                                                                      swerveDrive.getOdometryHeading().getRadians(),
-                                                                      swerveDrive.getMaximumChassisVelocity()));
+      // Get target speeds with heading control
+      ChassisSpeeds targetSpeeds = swerveDrive.swerveController.getTargetSpeeds(
+          scaledInputs.getX(), 
+          scaledInputs.getY(),
+          headingX.getAsDouble(),
+          headingY.getAsDouble(),
+          swerveDrive.getOdometryHeading().getRadians(),
+          swerveDrive.getMaximumChassisVelocity());
+      
+      // Apply acceleration limiting
+      ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, targetSpeeds);
+      previousSpeeds = limitedSpeeds;
+      
+      // Drive with the smooth speeds
+      swerveDrive.driveFieldOriented(limitedSpeeds);
     });
   }
 
@@ -448,20 +525,40 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public void drive(Translation2d translation, double rotation, boolean fieldRelative)
   {
-    swerveDrive.drive(translation,
-                      rotation,
-                      fieldRelative,
-                      false); // Open loop is disabled since it shouldn't be used most of the time.
+    // Create target chassis speeds
+    ChassisSpeeds targetSpeeds;
+    if (fieldRelative) {
+      targetSpeeds = ChassisSpeeds.fromFieldRelativeSpeeds(
+          translation.getX(), translation.getY(), rotation, getHeading());
+    } else {
+      targetSpeeds = new ChassisSpeeds(translation.getX(), translation.getY(), rotation);
+    }
+    
+    // Apply acceleration limiting
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, targetSpeeds);
+    previousSpeeds = limitedSpeeds;
+    
+    // Drive with the limited speeds
+    swerveDrive.drive(
+        new Translation2d(limitedSpeeds.vxMetersPerSecond, limitedSpeeds.vyMetersPerSecond),
+        limitedSpeeds.omegaRadiansPerSecond,
+        fieldRelative,
+        false); // Open loop is disabled since it shouldn't be used most of the time.
   }
 
   /**
-   * Drive the robot given a chassis field oriented velocity.
+   * Drive the robot given a chassis field oriented velocity with acceleration limiting.
    *
    * @param velocity Velocity according to the field.
    */
   public void driveFieldOriented(ChassisSpeeds velocity)
   {
-    swerveDrive.driveFieldOriented(velocity);
+    // Apply acceleration limiting
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity);
+    previousSpeeds = limitedSpeeds;
+    
+    // Drive with limited speeds
+    swerveDrive.driveFieldOriented(limitedSpeeds);
   }
 
   /**
@@ -472,20 +569,24 @@ public class SwerveSubsystem extends SubsystemBase
   public Command driveFieldOriented(Supplier<ChassisSpeeds> velocity)
   {
     return run(() -> {
-      swerveDrive.driveFieldOriented(velocity.get());
+      driveFieldOriented(velocity.get());
     });
   }
 
   /**
-   * Drive according to the chassis robot oriented velocity.
+   * Drive according to the chassis robot oriented velocity with acceleration limiting.
    *
    * @param velocity Robot oriented {@link ChassisSpeeds}
    */
   public void drive(ChassisSpeeds velocity)
   {
-    swerveDrive.drive(velocity);
+    // Apply acceleration limiting
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity);
+    previousSpeeds = limitedSpeeds;
+    
+    // Drive with limited speeds
+    swerveDrive.drive(limitedSpeeds);
   }
-
 
   /**
    * Get the swerve drive kinematics object.
@@ -526,7 +627,11 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public void setChassisSpeeds(ChassisSpeeds chassisSpeeds)
   {
-    swerveDrive.setChassisSpeeds(chassisSpeeds);
+    // Apply acceleration limiting
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, chassisSpeeds);
+    previousSpeeds = limitedSpeeds;
+    
+    swerveDrive.setChassisSpeeds(limitedSpeeds);
   }
 
   /**
@@ -545,6 +650,8 @@ public class SwerveSubsystem extends SubsystemBase
   public void zeroGyro()
   {
     swerveDrive.zeroGyro();
+    // Also reset previous speeds when zeroing gyro to prevent unexpected movements
+    previousSpeeds = new ChassisSpeeds(0, 0, 0);
   }
 
   /**
@@ -557,24 +664,6 @@ public class SwerveSubsystem extends SubsystemBase
     var alliance = DriverStation.getAlliance();
     return alliance.isPresent() ? alliance.get() == DriverStation.Alliance.Red : false;
   }
-
-  /**
-   * This will zero (calibrate) the robot to assume the current position is facing forward
-   * <p>
-   * If red alliance rotate the robot 180 after the drviebase zero command
-   */
-  // public void zeroGyroWithAlliance()
-  // {
-  //   if (isRedAlliance())
-  //   {
-  //     zeroGyro();
-  //     //Set the pose 180 degrees
-  //     resetOdometry(new Pose2d(getPose().getTranslation(), Rotation2d.fromDegrees(180)));
-  //   } else
-  //   {
-  //     zeroGyro();
-  //   }
-  // }
 
   /**
    * Sets the drive motors to brake/coast mode.
@@ -609,7 +698,16 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public ChassisSpeeds getTargetSpeeds(double xInput, double yInput, double headingX, double headingY)
   {
-    Translation2d scaledInputs = SwerveMath.cubeTranslation(new Translation2d(xInput, yInput));
+    // Apply deadband and smoothing to inputs
+    xInput = applyDeadband(xInput, joystickDeadband);
+    yInput = applyDeadband(yInput, joystickDeadband);
+    
+    // Apply input smoothing function
+    xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
+    yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
+    
+    Translation2d scaledInputs = new Translation2d(xInput, yInput);
+    
     return swerveDrive.swerveController.getTargetSpeeds(scaledInputs.getX(),
                                                         scaledInputs.getY(),
                                                         headingX,
@@ -629,7 +727,15 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public ChassisSpeeds getTargetSpeeds(double xInput, double yInput, Rotation2d angle)
   {
-    Translation2d scaledInputs = SwerveMath.cubeTranslation(new Translation2d(xInput, yInput));
+    // Apply deadband and smoothing to inputs
+    xInput = applyDeadband(xInput, joystickDeadband);
+    yInput = applyDeadband(yInput, joystickDeadband);
+    
+    // Apply input smoothing function
+    xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
+    yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
+    
+    Translation2d scaledInputs = new Translation2d(xInput, yInput);
 
     return swerveDrive.swerveController.getTargetSpeeds(scaledInputs.getX(),
                                                         scaledInputs.getY(),
@@ -684,6 +790,8 @@ public class SwerveSubsystem extends SubsystemBase
   public void lock()
   {
     swerveDrive.lockPose();
+    // Reset previous speeds to prevent unexpected movement after unlocking
+    previousSpeeds = new ChassisSpeeds(0, 0, 0);
   }
 
   /**
@@ -712,5 +820,17 @@ public class SwerveSubsystem extends SubsystemBase
   public SwerveDrive getSwerveDrive()
   {
     return swerveDrive;
+  }
+  
+  /**
+   * Method to adjust acceleration limits at runtime.
+   * Useful for tuning and testing different values.
+   * 
+   * @param linearLimit Linear acceleration limit in m/s²
+   * @param angularLimit Angular acceleration limit in rad/s²
+   */
+  public void setAccelerationLimits(double linearLimit, double angularLimit) {
+    SmartDashboard.putNumber("Swerve/AccelLimit", linearLimit);
+    SmartDashboard.putNumber("Swerve/RotAccelLimit", angularLimit);
   }
 }

@@ -11,7 +11,6 @@ import java.util.Stack;
 import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.auto.NamedCommands;
 
-import edu.wpi.first.cameraserver.CameraServer;
 import edu.wpi.first.math.controller.ProfiledPIDController;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -35,8 +34,6 @@ import frc.robot.Constants.OperatorConstants;
 import frc.robot.commands.AlignToAprilTagCommand;
 import frc.robot.commands.ElevatorDown;
 import frc.robot.commands.ElevatorUp;
-import frc.robot.commands.IntakeBallIn;
-import frc.robot.commands.IntakeBallOut;
 import frc.robot.commands.IntakeIn;
 import frc.robot.commands.IntakeSequence;
 import frc.robot.commands.OuttakeSequence;
@@ -45,10 +42,8 @@ import frc.robot.commands.ShooterIn;
 import frc.robot.commands.ShooterOut;
 import frc.robot.commands.TroughShot;
 import frc.robot.subsystems.AprilTagLogger;
-import frc.robot.subsystems.BallAngle;
 import frc.robot.subsystems.Elevator;
 import frc.robot.subsystems.Intake;
-import frc.robot.subsystems.IntakeBall;
 import frc.robot.subsystems.LaserCANSubsystem;
 import frc.robot.subsystems.Shooter;
 import frc.robot.subsystems.swervedrive.SwerveSubsystem;
@@ -244,68 +239,36 @@ public class RobotContainer
     private final Intake intake;
     private final AprilTagLogger apriltaglogger;
     private final LaserCANSubsystem laserCANSubsystem;
-    private final BallAngle ballAngle;
     private final SendableChooser<Command> autoChooser;
     private final TroughShot troughShot;
-    private final IntakeBall intakeBall = new IntakeBall();
 
-    
+      //private final XboxController m_driverController = new XboxController(3);
+
     Joystick controller2 = new Joystick(1);
     private final CommandXboxController commandController = new CommandXboxController(1);
    
     final CommandXboxController driverXbox = new CommandXboxController(0);
     // The robot's subsystems and commands are defined here...
-    private final SwerveSubsystem drivebase = new SwerveSubsystem(new File(Filesystem.getDeployDirectory(), "swerve"));
+    private final SwerveSubsystem drivebase;
 
     /**
      * Converts driver input into a field-relative ChassisSpeeds that is controlled by angular velocity.
      */
-    SwerveInputStream driveAngularVelocity = SwerveInputStream.of(drivebase.getSwerveDrive(),
-                                                                () -> driverXbox.getLeftY() * -1,
-                                                                () -> driverXbox.getLeftX() * -1)
-                                                            .withControllerRotationAxis(driverXbox::getRightX)
-                                                            .deadband(OperatorConstants.DEADBAND)
-                                                            .scaleTranslation(0.8)
-                                                            .allianceRelativeControl(true);
+    SwerveInputStream driveAngularVelocity;
 
     /**
      * Clone's the angular velocity input stream and converts it to a fieldRelative input stream.
      */
-    SwerveInputStream driveDirectAngle = driveAngularVelocity.copy().withControllerHeadingAxis(driverXbox::getRightX,
-                                                                                             driverXbox::getRightY)
-                                                           .headingWhile(true);
+    SwerveInputStream driveDirectAngle;
 
     /**
      * Clone's the angular velocity input stream and converts it to a robotRelative input stream.
      */
-    SwerveInputStream driveRobotOriented = driveAngularVelocity.copy().robotRelative(true)
-                                                             .allianceRelativeControl(false);
+    SwerveInputStream driveRobotOriented;
 
-    SwerveInputStream driveAngularVelocityKeyboard = SwerveInputStream.of(drivebase.getSwerveDrive(),
-                                                                        () -> -driverXbox.getLeftY(),
-                                                                        () -> -driverXbox.getLeftX())
-                                                                    .withControllerRotationAxis(() -> driverXbox.getRawAxis(
-                                                                        2))
-                                                                    .deadband(OperatorConstants.DEADBAND)
-                                                                    .scaleTranslation(0.8)
-                                                                    .allianceRelativeControl(true);
+    SwerveInputStream driveAngularVelocityKeyboard;
     // Derive the heading axis with math!
-    SwerveInputStream driveDirectAngleKeyboard     = driveAngularVelocityKeyboard.copy()
-                                                                               .withControllerHeadingAxis(() ->
-                                                                                                              Math.sin(
-                                                                                                                  driverXbox.getRawAxis(
-                                                                                                                      2) *
-                                                                                                                  Math.PI) *
-                                                                                                              (Math.PI *
-                                                                                                               2),
-                                                                                                          () ->
-                                                                                                              Math.cos(
-                                                                                                                  driverXbox.getRawAxis(
-                                                                                                                      2) *
-                                                                                                                  Math.PI) *
-                                                                                                              (Math.PI *
-                                                                                                               2))
-                                                                               .headingWhile(true);
+    SwerveInputStream driveDirectAngleKeyboard;
 
     /**
      * The container for the robot. Contains subsystems, OI devices, and commands.
@@ -318,10 +281,46 @@ public class RobotContainer
         intake = new Intake();
         apriltaglogger = new AprilTagLogger();
         laserCANSubsystem = new LaserCANSubsystem();
-        ballAngle = new BallAngle();
         autoChooser = new SendableChooser<>();
         troughShot = new TroughShot(shooter);
-        
+        drivebase = new SwerveSubsystem(new File(Filesystem.getDeployDirectory(), "swerve"));
+        driveAngularVelocity =  SwerveInputStream.of(drivebase.getSwerveDrive(),
+        () -> driverXbox.getLeftY() * -1,
+        () -> driverXbox.getLeftX() * -1)
+    .withControllerRotationAxis(driverXbox::getRightX)
+    .deadband(OperatorConstants.DEADBAND)
+    .scaleTranslation(0.8)
+    .allianceRelativeControl(true);
+driveAngularVelocityKeyboard = SwerveInputStream.of(drivebase.getSwerveDrive(),
+() -> -driverXbox.getLeftY(),
+() -> -driverXbox.getLeftX())
+.withControllerRotationAxis(() -> driverXbox.getRawAxis(
+2))
+.deadband(OperatorConstants.DEADBAND)
+.scaleTranslation(0.8)
+.allianceRelativeControl(true);
+        driveRobotOriented = driveAngularVelocity.copy().robotRelative(true)
+        .allianceRelativeControl(false);
+        driveDirectAngle =  driveAngularVelocity.copy().withControllerHeadingAxis(driverXbox::getRightX,
+        driverXbox::getRightY)
+.headingWhile(true);
+        driveDirectAngleKeyboard = driveAngularVelocityKeyboard.copy()
+        .withControllerHeadingAxis(() ->
+                                       Math.sin(
+                                           driverXbox.getRawAxis(
+                                               2) *
+                                           Math.PI) *
+                                       (Math.PI *
+                                        2),
+                                   () ->
+                                       Math.cos(
+                                           driverXbox.getRawAxis(
+                                               2) *
+                                           Math.PI) *
+                                       (Math.PI *
+                                        2))
+        .headingWhile(true);
+
         // Register named commands for PathPlanner
         registerNamedCommands();
         
@@ -331,7 +330,6 @@ public class RobotContainer
         configureBindings();
         DriverStation.silenceJoystickConnectionWarning(true);
 
-        CameraServer.startAutomaticCapture();
     }
     
     /**
@@ -341,8 +339,7 @@ public class RobotContainer
         NamedCommands.registerCommand("PickUp", new ParallelRaceGroup(new IntakeSequence(intake, shooter, laserCANSubsystem),
          new WaitCommand(1.5)));
         NamedCommands.registerCommand("ScoreHigh", new ParallelRaceGroup(new ElevatorUp(elevator, 38),
-        new WaitCommand(1.87)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem).andThen(new ElevatorDown(elevator))));
-        // NamedCommands.registerCommand("GyroSet", new GyroSet(drivebase));
+        new WaitCommand(1.5)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem).andThen(new ElevatorDown(elevator))));
         NamedCommands.registerCommand(("AlignRight"), new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, true));
         NamedCommands.registerCommand(("AlignLeft"), new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, false));
     }
@@ -383,7 +380,8 @@ public class RobotContainer
      */
     private void configureBindings()
     {
-        // Operator Controls with LED integration
+
+      
         
         // Button 1 - Elevator Up with purple color
         new JoystickButton(controller2, 1).whileTrue(
@@ -459,49 +457,8 @@ public class RobotContainer
                 )
             )
         );
-        // Button 7 - AprilTag Alignment with flashing blue
-new JoystickButton(controller2, 7).whileTrue(
-    Commands.parallel(
-        new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, true), // -1 indicates to find closest tag
-        Commands.sequence(
-            Commands.runOnce(() -> {
-                m_blinkin.savePreviousPattern();
-                m_blinkin.setPattern(BlinkinSubsystem.ALIGNMENT_COLOR);
-            }),
-            Commands.waitUntil(() -> false), // Keep pattern until command ends
-            Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-        )
-    )
- ); 
- // Button 1 - Intake Ball In with flashing red pattern
-commandController.button(3).whileTrue(
-    Commands.parallel(
-        new IntakeBallIn(intakeBall),
-        Commands.sequence(
-            Commands.runOnce(() -> {
-                m_blinkin.savePreviousPattern();
-                m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
-            }),
-            Commands.waitUntil(() -> false), // Keep pattern until command ends
-            Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-        )
-    )
- );
- 
- // Button 2 - Intake Ball Out with rainbow pattern
- commandController.button(2).whileTrue(
-    Commands.parallel(
-        new IntakeBallOut(intakeBall),
-        Commands.sequence(
-            Commands.runOnce(() -> {
-                m_blinkin.savePreviousPattern();
-                m_blinkin.setPattern(BlinkinSubsystem.RAINBOW);
-            }),
-            Commands.waitUntil(() -> false), // Keep pattern until command ends
-            Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-        )
-    )
- );
+        // Button 7 - AprilTag Alignment
+        driverXbox.button(7).whileTrue(new AlignToAprilTagCommand(drivebase, apriltaglogger));
 
         // POV Down - Elevator Down with purple color (same as elevator up)
         commandController.povDown().whileTrue(
@@ -551,8 +508,8 @@ commandController.button(3).whileTrue(
         // POV Up - ElevatorUp to 38 with outtake sequence, using gold flashing
         commandController.povUp().whileTrue(
             Commands.parallel(
-                new ParallelRaceGroup(new ElevatorUp(elevator, 38),
-                new WaitCommand(1.80)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)),
+                new ParallelRaceGroup(new ElevatorUp(elevator, 39),
+                new WaitCommand(1.3)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)), 
                 Commands.sequence(
                     Commands.runOnce(() -> {
                         m_blinkin.savePreviousPattern();
@@ -721,4 +678,5 @@ commandController.button(3).whileTrue(
             m_blinkin.setPattern(BlinkinSubsystem.SOLID_RED);
         }
     }
+    
 }

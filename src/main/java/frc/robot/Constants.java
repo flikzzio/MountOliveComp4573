@@ -31,7 +31,20 @@ public final class Constants
 //    public static final PIDConstants TRANSLATION_PID = new PIDConstants(0.7, 0, 0);
 //    public static final PIDConstants ANGLE_PID       = new PIDConstants(0.4, 0, 0.01);
 //  }
-
+public static final class ElevatorConstants {
+  // CAN IDs for the SPARK MAX controllers
+  
+  // Whether to invert the follower motor
+  public static final boolean INVERT_FOLLOWER = false;
+  
+  // PID gains
+  public static final double kP = 0.1;
+  public static final double kI = 0.0;
+  public static final double kD = 0.0;
+  
+  // Current limit for the motors (amps)
+  public static final int CURRENT_LIMIT = 30;
+}
   public static final class DrivebaseConstants
   {
 

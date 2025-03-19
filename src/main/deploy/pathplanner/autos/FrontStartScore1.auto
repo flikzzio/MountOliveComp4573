@@ -7,13 +7,7 @@
         {
           "type": "named",
           "data": {
-            "name": "GyroSet"
-          }
-        },
-        {
-          "type": "path",
-          "data": {
-            "pathName": "MiddeStartRightScore"
+            "name": "AlignRight"
           }
         },
         {
@@ -25,7 +19,7 @@
       ]
     }
   },
-  "resetOdom": true,
+  "resetOdom": false,
   "folder": null,
   "choreoAuto": false
 }
