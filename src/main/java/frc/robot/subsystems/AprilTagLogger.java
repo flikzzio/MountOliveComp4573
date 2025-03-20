@@ -40,10 +40,42 @@ public class AprilTagLogger {
     }
     
     /**
-     * Get the skew or rotation of the target in degrees
+     * Get the skew or rotation of the target in degrees from t2d array
+     * Index 16 contains targetSkewDegrees
      */
-    public double getSkew() {
-        return limelightTable.getEntry("ts").getDouble(0.0);
+    public double getAprilTagSkew() {
+        double[] t2d = limelightTable.getEntry("t2d").getDoubleArray(new double[0]);
+        if (t2d.length >= 17) { // Check if array has enough elements
+            return t2d[16]; // targetSkewDegrees is at index 16
+        }
+        return 0.0; // Return 0 if data not available
+    }
+
+    /**
+     * Get raw array data from a NetworkTable entry
+     * @param key The NetworkTable entry key
+     * @return The double array data, or empty array if not found
+     */
+    public double[] getLimelightArray(String key) {
+        return limelightTable.getEntry(key).getDoubleArray(new double[0]);
+    }
+    
+    /**
+     * Get raw double value from a NetworkTable entry
+     * @param key The NetworkTable entry key
+     * @return The double value, or 0.0 if not found
+     */
+    public double getLimelightValue(String key) {
+        return limelightTable.getEntry(key).getDouble(0.0);
+    }
+    
+    /**
+     * Set a value in the Limelight NetworkTable
+     * @param key The entry key
+     * @param value The value to set
+     */
+    public void setLimelightValue(String key, double value) {
+        limelightTable.getEntry(key).setNumber(value);
     }
     
     /**
@@ -129,7 +161,11 @@ public class AprilTagLogger {
         double x = getAprilTagX();
         double y = getAprilTagY();
         double area = getAprilTagArea();
-        double skew = getSkew();
+        double skew = getAprilTagSkew();
+
+        // Get t2d array and its length
+        double[] t2d = getLimelightArray("t2d");
+        int t2dLength = t2d.length;
 
         // Retrieve 3D pose data
         double[] botpose = getBotpose();
@@ -142,6 +178,7 @@ public class AprilTagLogger {
         SmartDashboard.putNumber("Limelight Y", y);
         SmartDashboard.putNumber("Limelight Area", area);
         SmartDashboard.putNumber("Limelight Skew", skew);
+        SmartDashboard.putNumber("Limelight t2d Length", t2dLength);
         SmartDashboard.putBoolean("Has 3D Data", botposeTarget != null);
 
         // Log field position if detected

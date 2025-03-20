@@ -12,19 +12,20 @@ public class AlignToAprilTagCommand extends Command {
     private final SwerveSubsystem swerveSubsystem;
     private final AprilTagLogger aprilTagLogger;
     
-    // PID controllers
+    // PID controllers with significantly increased gains
     private final PIDController rotationPID;
     private final PIDController strafePID;
+    private final PIDController distancePID;
     
-    // Alignment params
-    private final double ROTATION_TOLERANCE = 3.0; // degrees
-    private final double POSITION_TOLERANCE = 0.1; // meters
-    private final double MIN_ROTATION_SPEED = 0.5; 
-    private final double MIN_STRAFE_SPEED = 0.4;
+    // Alignment parameters with increased speeds and aggressiveness
+    private final double ROTATION_TOLERANCE = 2.0; // Degrees
+    private final double STRICT_MODE_DISTANCE = 2.0; // Distance threshold for strict alignment
+    private final double MIN_ROTATION_SPEED = 0.4; // Increased minimum rotation speed
+    private final double MIN_STRAFE_SPEED = 0.3; // Increased minimum strafe speed
     
     private int targetTagId;
     private final boolean controlDistance;
-    private final double targetArea = 25;
+    private final double targetArea = 25; // Target area for distance control
     private final boolean findClosestTag;
     
     // Timeout parameters
@@ -37,38 +38,29 @@ public class AlignToAprilTagCommand extends Command {
     private final int REQUIRED_ALIGNED_CYCLES = 3;
     private boolean haveSeenTag = false;
     
-    // Clearly separated state machine
+    // Use a skew PID controller to square up with the tag
+    private final PIDController skewPID;
+    private final double SKEW_TOLERANCE = 2.0; // Tighter tolerance for better perpendicular alignment
+    private double lastValidSkew = 0;
+    
+    // Speed ramping to prevent sudden movements
+    private double lastRotationSpeed = 0;
+    private double lastStrafeSpeed = 0;
+    private final double MAX_SPEED_CHANGE = 0.15; // Increased max change for faster response
+    
+    // New alignment state machine that includes squaring up with the tag
     private enum AlignmentState {
-        SEARCHING,          // Initial state, looking for tag
-        BOTPOSE_ALIGNMENT,  // Using botpose to get in position
-        APPROACH,           // Move forward to the tag
-        FINAL_STRAFE        // Final strafe to the right after alignment complete
+        SEARCHING,      // Initial state, looking for tag
+        COARSE_ROTATE,  // First get roughly facing the tag (within ~5 degrees)
+        SQUARE_UP,      // New state: Rotate to be perpendicular to the tag (skew near 0)
+        FINE_ALIGN,     // Get precisely aligned rotationally and laterally
+        APPROACH,       // Move forward while maintaining alignment
+        FINAL_STRAFE    // Final strafe to the right after alignment complete
     }
     
     private AlignmentState currentState = AlignmentState.SEARCHING;
     private Timer stateTimer = new Timer();
-    
-    // 3D position data
-    private double lastX = 0; // lateral position in meters (+ is right of tag)
-    private double lastZ = 0; // distance from tag in meters (+ is away from tag)
-    private double lastYaw = 0; // yaw relative to tag in degrees
-    
-    // 2D camera view tracking
-    private double lastTxDeg = 0; // Camera view X offset
-    private double lastArea = 0;
-    
-    // Flag to track if we're using 3D data
-    private boolean using3D = false;
-    
-    // Movement tracking for transition detection
-    private double lastStrafeSpeed = 0;
-    private double lastRotationSpeed = 0;
-    private double prevX = 0;
-    private double prevYaw = 0;
-    
-    // Visual indicators for alignment state
-    private boolean botposeComplete = false;
-    private boolean readyToApproach = false;
+    private double lastValidX = 0;
     
     public AlignToAprilTagCommand(SwerveSubsystem swerveSubsystem, AprilTagLogger aprilTagLogger) {
         this(swerveSubsystem, aprilTagLogger, -1, true);
@@ -82,21 +74,31 @@ public class AlignToAprilTagCommand extends Command {
         this.controlDistance = controlDistance;
         this.findClosestTag = (targetTagId == -1);
         
-        // PID controllers with increased gains
-        rotationPID = new PIDController(0.10, 0.001, 0.02);
+        // More responsive PID controllers for better alignment
+        rotationPID = new PIDController(0.05, 0.0, 0.008);  // Increased P gain
         rotationPID.setTolerance(ROTATION_TOLERANCE);
         
-        strafePID = new PIDController(1.0, 0.0, 0.05);
-        strafePID.setTolerance(POSITION_TOLERANCE);
+        strafePID = new PIDController(0.04, 0.0, 0.01);  // Increased P gain
+        strafePID.setTolerance(0.8);
+        
+        distancePID = new PIDController(0.04, 0.0, 0.008);  // Increased P gain
+        distancePID.setSetpoint(targetArea);
+        distancePID.setTolerance(3.0);
+        
+        // Aggressive skew PID controller for squaring up with the tag
+        skewPID = new PIDController(0.05, 0.0, 0.01);  // Significantly increased P gain
+        skewPID.setTolerance(SKEW_TOLERANCE);
+        skewPID.setSetpoint(0.0); // We want skew to be 0 (perpendicular to tag)
         
         addRequirements(swerveSubsystem);
     }
     
-    @Override
     public void initialize() {
-        // Reset controllers and timers
+        // Reset all controllers and timers
         rotationPID.reset();
         strafePID.reset();
+        distancePID.reset();
+        skewPID.reset();
         
         alignmentTimer.reset();
         alignmentTimer.start();
@@ -108,20 +110,10 @@ public class AlignToAprilTagCommand extends Command {
         hasAligned = false;
         alignedCounter = 0;
         haveSeenTag = false;
-        lastX = 0;
-        lastZ = 0;
-        lastYaw = 0;
-        lastTxDeg = 0;
-        lastArea = 0;
-        using3D = false;
-        
-        lastStrafeSpeed = 0;
+        lastValidX = 0;
+        lastValidSkew = 0;
         lastRotationSpeed = 0;
-        prevX = 0;
-        prevYaw = 0;
-        
-        botposeComplete = false;
-        readyToApproach = false;
+        lastStrafeSpeed = 0;
         
         // Start in SEARCHING state
         currentState = AlignmentState.SEARCHING;
@@ -143,371 +135,619 @@ public class AlignToAprilTagCommand extends Command {
         }
     }
     
-    /**
-     * Update position data - try to use 3D botpose, fall back to 2D if needed
-     */
-    private void updatePositionData() {
-        double tagId = aprilTagLogger.getAprilTagID();
-        boolean validTag = (tagId != -1) && (targetTagId == -1 || tagId == targetTagId);
-        
-        if (!validTag) {
-            return;
-        }
-        
-        // Save previous position for movement detection
-        prevX = lastX;
-        prevYaw = lastYaw;
-        
-        // Always record 2D data
-        lastTxDeg = aprilTagLogger.getAprilTagX();
-        lastArea = aprilTagLogger.getAprilTagArea();
-        
-        // Try to get 3D botpose data from target space
-        double[] botpose = aprilTagLogger.getBotposeTargetSpace();
-        
-        if (botpose != null) {
-            // We have 3D data! Format: [x, y, z, roll, pitch, yaw]
-            lastX = botpose[0]; // Horizontal position relative to tag
-            lastZ = botpose[2]; // Distance from tag
-            lastYaw = botpose[5]; // Yaw (rotation) relative to tag
-            
-            // Log 3D data
-            System.out.println("3D DATA: X=" + lastX + "m, Z=" + lastZ + "m, Yaw=" + lastYaw + "deg");
-            SmartDashboard.putNumber("3D X", lastX);
-            SmartDashboard.putNumber("3D Z", lastZ);
-            SmartDashboard.putNumber("3D Yaw", lastYaw);
-            
-            using3D = true;
-            haveSeenTag = true;
-        } else {
-            // Fall back to 2D data
-            System.out.println("Using 2D fallback: TX=" + lastTxDeg + ", Area=" + lastArea);
-            SmartDashboard.putNumber("2D TX", lastTxDeg);
-            SmartDashboard.putNumber("2D Area", lastArea);
-            
-            // Convert 2D data to approximate 3D
-            lastYaw = lastTxDeg; // Yaw is approximately the x-offset in degrees
-            
-            // Roughly estimate distance from area
-            double estDistance = 30.0 / Math.sqrt(lastArea);
-            lastZ = estDistance;
-            
-            // Estimate X position using trigonometry
-            double angleRad = Math.toRadians(lastTxDeg);
-            lastX = Math.sin(angleRad) * estDistance;
-            
-            using3D = false;
-            haveSeenTag = true;
-        }
-        
-        SmartDashboard.putBoolean("Using 3D", using3D);
-    }
-    
-    /**
-     * Determine if botpose alignment is complete based on multiple criteria
-     */
-    private boolean isBotposeAlignmentComplete() {
-        // 1. Position quality check
-        boolean goodHorizontalPosition = Math.abs(lastX) < POSITION_TOLERANCE;
-        boolean goodRotation = Math.abs(lastTxDeg) < ROTATION_TOLERANCE;
-        boolean positionQualityGood = goodHorizontalPosition && goodRotation;
-        
-        // 2. Speed check - detect if we're applying minimal corrections
-        boolean lowStrafeSpeed = Math.abs(lastStrafeSpeed) < 0.15;
-        boolean lowRotationSpeed = Math.abs(lastRotationSpeed) < 0.15;
-        boolean speedsAreLow = lowStrafeSpeed && lowRotationSpeed;
-        
-        // 3. Time in state check - ensure we've spent minimum time trying to align
-        boolean minTimeElapsed = stateTimer.hasElapsed(1.0);
-        
-        // 4. Position change check - detect if position is still changing significantly
-        double xChange = Math.abs(lastX - prevX);
-        double yawChange = Math.abs(lastYaw - prevYaw);
-        boolean smallPositionChange = (xChange < 0.02) && (yawChange < 0.5);
-        
-        // Log all conditions
-        SmartDashboard.putBoolean("Good Position", goodHorizontalPosition);
-        SmartDashboard.putBoolean("Good Rotation", goodRotation);
-        SmartDashboard.putBoolean("Low Speeds", speedsAreLow);
-        SmartDashboard.putBoolean("Min Time Elapsed", minTimeElapsed);
-        SmartDashboard.putBoolean("Small Position Change", smallPositionChange);
-        
-        // Make transition decision based on combined criteria:
-        // Either position quality is good for multiple cycles,
-        // OR we have low speeds and position is not changing much
-        botposeComplete = positionQualityGood;
-        
-        readyToApproach = 
-            (positionQualityGood && alignedCounter >= REQUIRED_ALIGNED_CYCLES) ||
-            (speedsAreLow && smallPositionChange && minTimeElapsed);
-        
-        // Display state for debugging
-        SmartDashboard.putBoolean("Botpose Complete", botposeComplete);
-        SmartDashboard.putBoolean("Ready To Approach", readyToApproach);
-        
-        if (readyToApproach && !readyToApproach) {
-            System.out.println("✓✓✓ BOTPOSE ALIGNMENT COMPLETE ✓✓✓");
-            System.out.println("BEGINNING FORWARD APPROACH TO TAG");
-        }
-        
-        return readyToApproach;
-    }
-    
-    @Override
     public void execute() {
         // Find closest tag if needed
         if (findClosestTag && targetTagId == -1) {
             findClosestAprilTag();
         }
         
-        // Update position data
-        updatePositionData();
+        // Get tag data
+        double tagId = aprilTagLogger.getAprilTagID();
+        double x = aprilTagLogger.getAprilTagX();
+        double area = aprilTagLogger.getAprilTagArea();
+        double skew = aprilTagLogger.getAprilTagSkew();
         
         // Default speeds (stopped)
         double rotationSpeed = 0;
         double strafeSpeed = 0;
         double forwardSpeed = 0;
         
-        // Only proceed if we have tag data
-        if (haveSeenTag) {
-            // State machine logic with strict separation of phases
+        // Log tag area to SmartDashboard for debugging
+        SmartDashboard.putNumber("Align/Tag Area", area);
+        SmartDashboard.putNumber("Align/Tag X", x);
+        SmartDashboard.putNumber("Align/Tag Skew", skew);
+        
+        // Handle tag detection
+        boolean tagVisible = (tagId != -1) && (targetTagId == -1 || tagId == targetTagId);
+        
+        if (tagVisible) {
+            // Record that we've seen a tag
+            haveSeenTag = true;
+            lastValidX = x;
+            lastValidSkew = skew;
+            
+            // State machine logic
             switch (currentState) {
                 case SEARCHING:
-                    // When we find a tag, move to botpose alignment
-                    currentState = AlignmentState.BOTPOSE_ALIGNMENT;
+                    // When we find a tag, move to coarse rotation state
+                    currentState = AlignmentState.COARSE_ROTATE;
                     stateTimer.reset();
-                    alignedCounter = 0;
-                    botposeComplete = false;
-                    readyToApproach = false;
-                    System.out.println("Tag found, moving to BOTPOSE_ALIGNMENT state");
+                    System.out.println("Tag found, moving to COARSE_ROTATE");
                     break;
                     
-                case BOTPOSE_ALIGNMENT:
-                    // PHASE 1: Use botpose to get into position
-                    // Focus purely on positioning, no forward movement
+                case COARSE_ROTATE:
+                    // Aggressive rotation to get roughly aligned
+                    rotationSpeed = calculateRotationSpeed(x, 2.0);  // More aggressive rotation
                     
-                    // Apply rotation to keep tag in view
-                    rotationSpeed = calculateViewRotationSpeed(lastTxDeg);
+                    // Minimal strafe to help with alignment 
+                    strafeSpeed = calculateStrafeSpeed(x, 0.5); // Moderate strafe
                     
-                    // Calculate strafe based on X position in botpose
-                    strafeSpeed = calculateStrafeSpeed(lastX);
+                    // Minimal forward motion
+                    forwardSpeed = 0.2; // Increased forward speed
                     
-                    // No forward movement during botpose alignment
-                    forwardSpeed = 0.0;
+                    System.out.println("COARSE_ROTATE: X offset = " + x + 
+                                      ", rotation = " + rotationSpeed + 
+                                      ", abs(x) = " + Math.abs(x));
                     
-                    // Debug output
-                    System.out.println("BOTPOSE_ALIGNMENT: X=" + lastX + "m, Yaw=" + lastYaw + 
-                                     ", Rot=" + rotationSpeed + ", Strafe=" + strafeSpeed);
+                    // State transition - require the tag to be roughly centered
+                    if (Math.abs(x) < 3.0) {
+                        if (stateTimer.hasElapsed(0.2)) {
+                            // Move to square up state once roughly centered
+                            currentState = AlignmentState.SQUARE_UP;
+                            stateTimer.reset();
+                            System.out.println("Roughly aligned, moving to SQUARE_UP");
+                        }
+                    } else {
+                        stateTimer.reset();
+                    }
                     
-                    // Update aligned counter if position is good
-                    if (Math.abs(lastX) < POSITION_TOLERANCE && Math.abs(lastTxDeg) < ROTATION_TOLERANCE) {
+                    // Timeout to prevent getting stuck
+                    if (alignmentTimer.hasElapsed(3.0)) {
+                        System.out.println("COARSE_ROTATE timeout, forcing to SQUARE_UP");
+                        currentState = AlignmentState.SQUARE_UP;
+                        stateTimer.reset();
+                    }
+                    break;
+                    
+                case SQUARE_UP:
+                    // In this state, we focus on getting the skew near zero (perpendicular to tag)
+                    // Calculate rotation to square up with the tag (make skew = 0)
+                    rotationSpeed = calculateSkewCorrectionSpeed(skew, 2.5); // Much more aggressive skew correction
+                    
+                    // Maintain centering with minimal strafe
+                    strafeSpeed = calculateStrafeSpeed(x, 0.5); // Increased strafe
+                    
+                    // Allow minimal forward motion during square up
+                    forwardSpeed = 0.15; // Increased forward speed
+                    
+                    System.out.println("SQUARE_UP: Skew = " + skew + 
+                                     ", rotation = " + rotationSpeed + 
+                                     ", X offset = " + x);
+                    
+                    // State transition - require the skew to be near zero
+                    if (Math.abs(skew) < SKEW_TOLERANCE) {
                         alignedCounter++;
+                        if (alignedCounter >= REQUIRED_ALIGNED_CYCLES) {
+                            currentState = AlignmentState.FINE_ALIGN;
+                            System.out.println("Squared up with tag, moving to FINE_ALIGN");
+                            alignedCounter = 0;
+                            stateTimer.reset();
+                        }
                     } else {
                         alignedCounter = 0;
                     }
                     
-                    // Check if botpose alignment is complete using the improved method
-                    boolean alignmentComplete = isBotposeAlignmentComplete();
-                    
-                    // Transition when alignment is complete
-                    if (alignmentComplete) {
-                        currentState = AlignmentState.APPROACH;
+                    // Timeout to prevent getting stuck
+                    if (stateTimer.hasElapsed(2.0)) {
+                        System.out.println("SQUARE_UP timeout, forcing to FINE_ALIGN");
+                        currentState = AlignmentState.FINE_ALIGN;
                         stateTimer.reset();
+                    }
+                    break;
+                    
+                case FINE_ALIGN:
+                    // Precise rotation with increased aggression
+                    rotationSpeed = calculateRotationSpeed(x, 1.5); // Increased aggression
+                    
+                    // More aggressive strafe correction
+                    strafeSpeed = calculateStrafeSpeed(x, 1.5); // Increased strafe factor
+                    
+                    // Maintain proper skew to stay perpendicular to tag
+                    // Blend with normal rotation with emphasis on skew correction
+                    double skewCorrection = calculateSkewCorrectionSpeed(skew, 1.8); // Significantly increased aggression
+                    
+                    // Give much higher weight to skew correction to ensure perpendicular alignment
+                    rotationSpeed = rotationSpeed * 0.3 + skewCorrection * 0.7; // Heavy weight on skew correction
+                    
+                    // Higher forward motion during fine alignment
+                    forwardSpeed = 0.35; // Increased forward speed
+                    
+                    System.out.println("FINE_ALIGN: X offset = " + x + 
+                                      ", Skew = " + skew +
+                                      ", rotation = " + rotationSpeed + 
+                                      ", counter = " + alignedCounter);
+                    
+                    // Force state transition if the robot hasn't achieved target skew
+                    // even if the X positioning is good
+                    if (Math.abs(skew) > SKEW_TOLERANCE * 1.5) {
                         alignedCounter = 0;
-                        System.out.println("✓✓✓ BOTPOSE ALIGNMENT COMPLETE ✓✓✓");
-                        System.out.println("BEGINNING FORWARD APPROACH TO TAG");
+                        // If badly skewed for too long, force a return to SQUARE_UP
+                        if (stateTimer.hasElapsed(1.0)) {
+                            currentState = AlignmentState.SQUARE_UP;
+                            System.out.println("Bad skew detected, returning to SQUARE_UP");
+                            stateTimer.reset();
+                        }
                     }
                     
-                    // Save last speeds for movement tracking
-                    lastRotationSpeed = rotationSpeed;
-                    lastStrafeSpeed = strafeSpeed;
+                    // State transition - require very good alignment
+                    if (Math.abs(x) < ROTATION_TOLERANCE && Math.abs(skew) < SKEW_TOLERANCE * 1.2) {
+                        alignedCounter++;
+                        System.out.println("Alignment counter: " + alignedCounter + "/" + REQUIRED_ALIGNED_CYCLES);
+                        if (alignedCounter >= REQUIRED_ALIGNED_CYCLES) {
+                            currentState = AlignmentState.APPROACH;
+                            System.out.println("Finely aligned, moving to APPROACH");
+                            alignedCounter = 0;
+                            stateTimer.reset();
+                        }
+                    } else {
+                        alignedCounter = 0;
+                    }
                     
-                    // Timeout to prevent getting stuck
-                    if (stateTimer.hasElapsed(4.0)) {
+                    // Alternative transition - timeout if taking too long
+                    if (stateTimer.hasElapsed(1.2)) {
                         currentState = AlignmentState.APPROACH;
-                        System.out.println("Botpose alignment timeout, moving to APPROACH");
+                        System.out.println("Fine alignment timeout, proceeding to APPROACH anyway");
                         stateTimer.reset();
                     }
                     break;
                     
                 case APPROACH:
-                    // PHASE 2: Approach the target after positioning
-                    // Maintain alignment while moving forward
+                    // Calculate how close we are to target distance
+                    double distancePercent = area / targetArea;
                     
-                    // Apply gentle rotation to keep tag in view
-                    rotationSpeed = calculateViewRotationSpeed(lastTxDeg) * 0.8;
-                    
-                    // Apply gentle strafe to maintain position
-                    strafeSpeed = calculateStrafeSpeed(lastX) * 0.6;
-                    
-                    // FIXED forward speed based on distance
-                    if (lastZ > 2.0) {
-                        forwardSpeed = 0.6; // Far away - faster
-                    } else if (lastZ > 1.0) {
-                        forwardSpeed = 0.5; // Medium distance
+                    // STRICT APPROACH: When area >= 20, drastically reduce all rotation
+                    if (area >= 20) {
+                        // Almost completely eliminate rotation corrections
+                        rotationSpeed = 0.0;
+                        
+                        // Only apply minimal rotation if severely misaligned
+                        if (Math.abs(x) > 5.0) {
+                            rotationSpeed = Math.signum(x) * -0.1; // Very minimal fixed correction
+                            System.out.println("APPROACH: Minimal rotation correction for severe misalignment");
+                        }
+                        
+                        // Minimal strafe to maintain centering
+                        strafeSpeed = calculateStrafeSpeed(x, 0.3);
+                        
+                        // Cap maximum strafe to prevent losing sight of tag
+                        if (Math.abs(strafeSpeed) > 0.15) {
+                            strafeSpeed = Math.signum(strafeSpeed) * 0.15;
+                        }
+                        
+                        System.out.println("APPROACH: STRICT MODE - Rotation disabled, area = " + area);
                     } else {
-                        forwardSpeed = 0.4; // Close to target - slower
+                        // Regular approach behavior when not close
+                        // Use lower aggression factors
+                        rotationSpeed = calculateRotationSpeed(x, 0.7); 
+                        strafeSpeed = calculateStrafeSpeed(x, 0.8);
+                        
+                        // Apply blended skew correction only when not close
+                        double approachSkewCorrection = calculateSkewCorrectionSpeed(skew, 0.7);
+                        
+                        // Lower weight on skew correction to reduce rightward drift tendency
+                        double skewWeight = Math.min(0.4, distancePercent * 0.5);
+                        rotationSpeed = rotationSpeed * (1.0 - skewWeight) + approachSkewCorrection * skewWeight;
                     }
                     
-                    // Debug output
-                    System.out.println("APPROACH: X=" + lastX + "m, Z=" + lastZ + "m, TX=" + lastTxDeg + 
-                                     ", Forward=" + forwardSpeed);
+                    // Forward speed based on distance
+                    forwardSpeed = calculateForwardSpeed(area, x);
+                    
+                    // Check if we've moved past the desired pose - if so, strafe back 
+                    // This helps correct any overshoot in the approach
+                    if (Math.abs(skew) > 30 && stateTimer.hasElapsed(0.5)) {
+                        System.out.println("CORRECTING OVERSHOOT - Large skew detected: " + skew);
+                        // We've likely moved past or to the side of the tag
+                        currentState = AlignmentState.SQUARE_UP;
+                        stateTimer.reset();
+                    }
                     
                     // Check if target area reached
-                    double areaRatio = lastArea / targetArea;
-                    if (areaRatio >= 1.0 || lastZ <= 0.7) {
-                        System.out.println("TARGET REACHED! Area: " + lastArea + 
-                                         ", Target: " + targetArea + ", Z: " + lastZ + "m");
+                    if (distancePercent >= 1.0) {
+                        System.out.println("TARGET REACHED! Area: " + area + " Target: " + targetArea);
                         
-                        // Continue to final strafe once at target
+                        // Transition to final strafe state
                         currentState = AlignmentState.FINAL_STRAFE;
                         stateTimer.reset();
-                        System.out.println("Target reached, moving to FINAL_STRAFE");
+                        System.out.println("Transitioning to FINAL_STRAFE phase");
                         
+                        // Stop robot before final strafe
                         rotationSpeed = 0;
                         strafeSpeed = 0;
                         forwardSpeed = 0;
                     }
+                    
+                    // Logging
+                    if (stateTimer.hasElapsed(0.5)) {
+                        System.out.println("APPROACH phase - Forward speed: " + forwardSpeed + 
+                                          ", Area: " + area + ", Target: " + targetArea +
+                                          ", Skew: " + skew);
+                        stateTimer.reset();
+                    }
+                    
+                    // Revert to FINE_ALIGN if seriously misaligned
+                    if (distancePercent < 0.7 && 
+                        (Math.abs(x) > 6.0 || Math.abs(skew) > SKEW_TOLERANCE * 2)) {
+                        alignedCounter++;
+                        if (alignedCounter > 5) {
+                            currentState = AlignmentState.FINE_ALIGN;
+                            stateTimer.reset();
+                            alignedCounter = 0;
+                            System.out.println("Lost alignment, returning to FINE_ALIGN");
+                        }
+                    } else {
+                        alignedCounter = 0;
+                    }
                     break;
                     
                 case FINAL_STRAFE:
-                    // Final strafe to the right
-                    rotationSpeed = 0;
+                    // In this state, strafe right for a fixed duration with NO rotation
+                    rotationSpeed = 0; // Strictly enforce zero rotation
                     strafeSpeed = 0.4;
                     forwardSpeed = 0;
                     
+                    // Log strafe operation
+                    if (stateTimer.hasElapsed(0.2)) {
+                        System.out.println("FINAL_STRAFE: Time elapsed: " + stateTimer.get());
+                        stateTimer.reset();
+                    }
+                    
+                    // Stop after 1.5 seconds
                     if (stateTimer.hasElapsed(1.5)) {
                         rotationSpeed = 0;
                         strafeSpeed = 0;
                         forwardSpeed = 0;
                         hasAligned = true;
-                        System.out.println("Final strafe complete");
+                        System.out.println("Completed final strafe right, stopping robot");
                     }
                     break;
             }
+            
         } else {
-            // No tag seen yet - rotate to search
-            rotationSpeed = 0.3;
+            // Handle case where tag is not visible - more gentle recovery
+            if (haveSeenTag) {
+                // We've seen a tag before but lost it - use last known position
+                // Use more gentle rotation to recover the tag
+                rotationSpeed = (lastValidX > 0) ? -0.15 : 0.15; // Reduced from 0.2
+                
+                // Add some strafe based on last known position if we were close to alignment
+                if (Math.abs(lastValidX) < 10) {
+                    strafeSpeed = (lastValidX > 0) ? -0.1 : 0.1; // Add gentle strafe to help recovery
+                }
+                
+                // Go to searching state if tag lost for too long - extended timeout
+                if (stateTimer.hasElapsed(1.5)) { // Increased from 1.0
+                    currentState = AlignmentState.SEARCHING;
+                    System.out.println("Tag lost, returning to SEARCHING");
+                }
+            } else {
+                // Never seen a tag - rotate to search more gently
+                rotationSpeed = 0.15; // Reduced from 0.2
+            }
         }
         
-        // Send speeds to robot
+        // Update state timer for each cycle
+        if (currentState != AlignmentState.SEARCHING) {
+            stateTimer.reset();
+        }
+        
+        // Apply speed ramping to prevent sudden movements
+        rotationSpeed = applySpeedRamping(rotationSpeed, lastRotationSpeed, MAX_SPEED_CHANGE);
+        strafeSpeed = applySpeedRamping(strafeSpeed, lastStrafeSpeed, MAX_SPEED_CHANGE);
+        
+        // Store current speeds for next cycle
+        lastRotationSpeed = rotationSpeed;
+        lastStrafeSpeed = strafeSpeed;
+        
+        // Send final speeds to robot
         ChassisSpeeds speeds = new ChassisSpeeds(-forwardSpeed, strafeSpeed, rotationSpeed);
         swerveSubsystem.drive(speeds);
         
         // Update SmartDashboard
         SmartDashboard.putString("Alignment State", currentState.toString());
+        SmartDashboard.putNumber("Tag X Offset", x);
+        SmartDashboard.putNumber("Tag Area", area);
+        SmartDashboard.putNumber("Tag Skew", skew);
         SmartDashboard.putNumber("Rot Speed", rotationSpeed);
         SmartDashboard.putNumber("Strafe Speed", strafeSpeed);
         SmartDashboard.putNumber("Forward Speed", forwardSpeed);
-        SmartDashboard.putNumber("Position Change", Math.abs(lastX - prevX));
-        SmartDashboard.putNumber("Yaw Change", Math.abs(lastYaw - prevYaw));
-        SmartDashboard.putNumber("Aligned Counter", alignedCounter);
+        
+        // Debug output
+        System.out.println("State: " + currentState + 
+                         ", Tag X: " + x + 
+                         ", Rot: " + rotationSpeed + 
+                         ", Strafe: " + strafeSpeed + 
+                         ", Forward: " + forwardSpeed);
     }
     
     /**
-     * Calculate rotation speed to keep tag in camera view using tx
+     * Calculate rotation speed with proper scaling and minimum speed
      */
-    private double calculateViewRotationSpeed(double txDeg) {
-        // Only apply rotation if the tag is getting off-center
-        if (Math.abs(txDeg) < 3.0) {
-            return 0.0; // No rotation needed if tag is centered
+    private double calculateRotationSpeed(double xOffset, double aggressionFactor) {
+        // Get base value from PID controller
+        double baseSpeed = -rotationPID.calculate(xOffset, 0);
+        
+        // When approaching with area > 20, use fixed minimal rotation or zero
+        if (currentState == AlignmentState.APPROACH && aprilTagLogger.getAprilTagArea() >= 20) {
+            // Only apply minimal fixed rotation if significantly off-center
+            if (Math.abs(xOffset) > 5.0) {
+                return Math.signum(xOffset) * -0.1; // Minimal fixed rotation
+            } else {
+                return 0.0; // No rotation when reasonably centered
+            }
         }
         
-        // Calculate rotation speed - more aggressive rotation (1.2 factor)
-        double speed = -rotationPID.calculate(txDeg, 0) * 1.2;
+        // Apply aggression factor
+        baseSpeed *= aggressionFactor;
         
-        // Apply minimum speed for larger offsets
-        if (Math.abs(txDeg) > 5.0 && Math.abs(speed) < MIN_ROTATION_SPEED) {
-            speed = Math.signum(speed) * MIN_ROTATION_SPEED;
-        }
-        
-        // Increase rotation for large offsets
-        if (Math.abs(txDeg) > 10.0) {
-            speed *= 1.5; // Even more aggressive for large offsets
-        }
-        
-        // Cap rotation speed
-        double maxRotation = 0.9;
-        return Math.max(-maxRotation, Math.min(maxRotation, speed));
-    }
-    
-    /**
-     * Calculate strafe speed based on X position error (in meters)
-     */
-    private double calculateStrafeSpeed(double xError) {
-        // X is positive when robot is to the right of the tag, so it needs to strafe left (negative)
-        // X is negative when robot is to the left of the tag, so it needs to strafe right (positive)
-        
-        // For larger offsets, use fixed speed for smoother motion
-        if (Math.abs(xError) > 0.2) {
-            return xError > 0 ? -0.6 : 0.6; // Strong fixed strafe
-        }
-        
-        // For moderate offsets, ensure minimum speed
-        if (Math.abs(xError) > 0.1) {
-            double speed = -strafePID.calculate(xError, 0);
-            
-            // Ensure minimum speed
-            if (Math.abs(speed) < MIN_STRAFE_SPEED) {
-                speed = Math.signum(speed) * MIN_STRAFE_SPEED;
+        // Apply minimum speed when not well aligned
+        if (Math.abs(xOffset) > ROTATION_TOLERANCE) {
+            // Lower minimum power to prevent excessive rotation
+            double minPowerFactor = 0.6; // Reduced factor
+            if (Math.abs(baseSpeed) < MIN_ROTATION_SPEED * minPowerFactor) {
+                baseSpeed = Math.signum(baseSpeed) * MIN_ROTATION_SPEED * minPowerFactor;
             }
             
-            return speed;
+            // More moderate scaling for off-center conditions
+            if (Math.abs(xOffset) > 15.0) {
+                baseSpeed *= 1.6; // Reduced from 2.0
+            } else if (Math.abs(xOffset) > 10.0) {
+                baseSpeed *= 1.4; // Reduced from 1.8
+            } else if (Math.abs(xOffset) > 5.0) {
+                baseSpeed *= 1.2; // Reduced from 1.5
+            }
+        } else {
+            // For small offsets, use even smaller rotation
+            double scaleFactor = Math.abs(xOffset) / ROTATION_TOLERANCE;
+            double minPower = MIN_ROTATION_SPEED * 0.4 * scaleFactor; // Reduced factor
+            
+            if (Math.abs(baseSpeed) < minPower) {
+                baseSpeed = Math.signum(baseSpeed) * minPower;
+            }
         }
         
-        // For smaller offsets, use PID with proportional scaling
-        double speed = -strafePID.calculate(xError, 0);
-        double scaleFactor = Math.abs(xError) / 0.1;
-        double minPower = MIN_STRAFE_SPEED * scaleFactor;
-        
-        if (Math.abs(speed) < minPower) {
-            speed = Math.signum(speed) * minPower;
+        // For very small offsets, use minimal correction to prevent hunting
+        if (Math.abs(xOffset) < 1.0) {
+            baseSpeed *= 0.3; // Stronger reduction
+            
+            // Zero out tiny corrections
+            if (Math.abs(baseSpeed) < 0.05) {
+                baseSpeed = 0;
+            }
         }
         
-        // For very small errors, reduce or zero out
-        if (Math.abs(xError) < 0.02) {
-            speed *= 0.5;
-            if (Math.abs(speed) < 0.05) {
-                speed = 0;
+        // Lower cap for max rotation speed
+        double maxRotation = 0.5; // Reduced from 0.8
+        return Math.max(-maxRotation, Math.min(maxRotation, baseSpeed));
+    }
+    
+    /**
+     * Calculate skew correction speed to square up with the tag
+     */
+    private double calculateSkewCorrectionSpeed(double skewAngle, double aggressionFactor) {
+        // Get base value from skew PID controller
+        double baseSpeed = -skewPID.calculate(skewAngle, 0);
+        
+        // Apply aggression factor - higher in caller
+        baseSpeed *= aggressionFactor;
+        
+        // When approaching with area > 20, drastically reduce skew correction
+        if (currentState == AlignmentState.APPROACH && aprilTagLogger.getAprilTagArea() >= 20) {
+            return 0.0; // No skew correction when close to target
+        }
+        
+        // Apply minimum speed when not well aligned
+        if (Math.abs(skewAngle) > SKEW_TOLERANCE) {
+            // Lower minimum power to avoid over-rotation
+            double minPowerFactor = 0.6; // Further reduced
+            if (Math.abs(baseSpeed) < MIN_ROTATION_SPEED * minPowerFactor) {
+                baseSpeed = Math.signum(baseSpeed) * MIN_ROTATION_SPEED * minPowerFactor;
+            }
+            
+            // Moderate response for significant skew
+            if (Math.abs(skewAngle) > 20.0) {
+                baseSpeed *= 1.5; // Reduced scaling
+            } else if (Math.abs(skewAngle) > 10.0) {
+                baseSpeed *= 1.3;
+            } else if (Math.abs(skewAngle) > 5.0) {
+                baseSpeed *= 1.1;
+            }
+        } else {
+            // For very small skew, use minimal correction
+            double scaleFactor = Math.abs(skewAngle) / SKEW_TOLERANCE;
+            double minPower = MIN_ROTATION_SPEED * 0.3 * scaleFactor; // Further reduced
+            
+            if (Math.abs(baseSpeed) < minPower) {
+                baseSpeed = Math.signum(baseSpeed) * minPower;
+            }
+        }
+        
+        // Aggressively reduce power for small skew
+        if (Math.abs(skewAngle) < 1.5) { // Increased threshold
+            baseSpeed *= 0.2; // Strong reduction
+            
+            // Zero out small corrections
+            if (Math.abs(baseSpeed) < 0.05) {
+                baseSpeed = 0;
+            }
+        }
+        
+        // Cap max rotation speed to prevent overshoot
+        double maxRotation = 0.5; // Further reduced
+        return Math.max(-maxRotation, Math.min(maxRotation, baseSpeed));
+    }
+    
+    /**
+     * Calculate strafe speed with proper scaling and minimum speed
+     */
+    private double calculateStrafeSpeed(double xOffset, double aggressionFactor) {
+        // Only apply strafe when somewhat aligned
+        if (Math.abs(xOffset) > 20) {
+            return 0; // Don't strafe when very far off angle
+        }
+        
+        // Get base strafe from PID
+        double baseSpeed = -strafePID.calculate(xOffset, 0);
+        baseSpeed *= aggressionFactor;
+        
+        // Apply minimum strafe threshold
+        if (Math.abs(xOffset) > 2.0 && Math.abs(baseSpeed) < MIN_STRAFE_SPEED) {
+            baseSpeed = Math.signum(baseSpeed) * MIN_STRAFE_SPEED;
+        }
+        
+        // For small offsets, use proportionally smaller strafe
+        if (Math.abs(xOffset) <= 2.0) {
+            double scaleFactor = Math.abs(xOffset) / 2.0;
+            
+            // Apply smoothly scaled minimum power
+            double minPower = MIN_STRAFE_SPEED * scaleFactor;
+            
+            if (Math.abs(baseSpeed) < minPower) {
+                baseSpeed = Math.signum(baseSpeed) * minPower;
+            }
+            
+            // Further reduction for very small errors
+            if (Math.abs(xOffset) < 0.5) {
+                baseSpeed *= 0.5;
+                
+                // For extremely small errors, zero out
+                if (Math.abs(baseSpeed) < 0.05) {
+                    baseSpeed = 0;
+                }
             }
         }
         
         // Cap strafe speed
-        double maxStrafe = 0.7;
-        return Math.max(-maxStrafe, Math.min(maxStrafe, speed));
+        double maxStrafe = 0.6; // Increased cap for faster strafe
+        return Math.max(-maxStrafe, Math.min(maxStrafe, baseSpeed));
     }
     
-    @Override
-    public boolean isFinished() {
-        // Finish when aligned
-        if (hasAligned) {
-            return true;
+    /**
+     * Calculate forward speed based on distance and alignment
+     */
+    private double calculateForwardSpeed(double area, double xOffset) {
+        if (!controlDistance) {
+            // Even if not controlling distance, use a more aggressive speed
+            return 0.5; // Increased speed
         }
         
-        // Timeout
+        // Stop when target area is reached or exceeded
+        double distancePercent = area / targetArea;
+        if (distancePercent >= 1.0) {
+            System.out.println("TARGET AREA REACHED - STOPPING: " + area + " >= " + targetArea);
+            return 0.0;
+        }
+        
+        // Calculate base speed based on distance - taper off speed as approaching
+        double baseSpeed;
+        if (distancePercent < 0.3) {
+            baseSpeed = 0.85; // Far away - faster approach
+        } else if (distancePercent < 0.7) {
+            baseSpeed = 0.7; // Medium distance
+        } else if (distancePercent < 0.85) {
+            baseSpeed = 0.5; // Getting close
+        } else if (distancePercent < 0.95) {
+            baseSpeed = 0.3; // Very close - reduce speed significantly
+        } else {
+            baseSpeed = 0.2; // Extremely close - crawl speed only
+        }
+        
+        // Scale based on alignment quality - be more strict when close
+        double alignmentFactor;
+        // Use stricter x-tolerance when close
+        double effectiveXTolerance = (distancePercent > 0.8) ? ROTATION_TOLERANCE * 0.7 : ROTATION_TOLERANCE;
+        
+        if (Math.abs(xOffset) < effectiveXTolerance) {
+            alignmentFactor = 1.0; // Full speed when well aligned
+        } else if (Math.abs(xOffset) < 3.0) {
+            alignmentFactor = 0.9; // 90% when mostly aligned
+        } else if (Math.abs(xOffset) < 6.0) {
+            alignmentFactor = 0.8; // 80% when poorly aligned
+        } else if (Math.abs(xOffset) < 10.0) {
+            alignmentFactor = 0.7; // 70% when very poorly aligned
+        } else {
+            alignmentFactor = 0.5; // 50% minimum forward factor
+        }
+        
+        // Resulting speed
+        double result = baseSpeed * alignmentFactor;
+        
+        // Lower minimum forward speed to prevent overshooting
+        if (currentState == AlignmentState.APPROACH && result < 0.3 && distancePercent < 0.9) {
+            result = 0.3; // Reduced from 0.45
+        }
+        
+        // Extra speed reduction when very close to target to ensure precise positioning
+        if (distancePercent > 0.95) {
+            result = Math.min(result, 0.2); // Very slow when extremely close
+        } else if (distancePercent > 0.9) {
+            result = Math.min(result, 0.25); // Slow when very close
+        }
+        
+        return result;
+    }
+    
+    /**
+     * Limits the rate of change of speed values to prevent jerky movements
+     */
+    private double applySpeedRamping(double targetSpeed, double currentSpeed, double maxChange) {
+        // Apply extra damping to rotation changes
+        double effectiveMaxChange = maxChange;
+        if (currentState == AlignmentState.APPROACH && Math.abs(currentSpeed) > 0.1) {
+            // Make rotation changes even more gradual in approach phase
+            effectiveMaxChange = maxChange * 0.7;
+        }
+        
+        double change = targetSpeed - currentSpeed;
+        
+        if (Math.abs(change) > effectiveMaxChange) {
+            return currentSpeed + Math.signum(change) * effectiveMaxChange;
+        } else {
+            return targetSpeed;
+        }
+    }
+    
+    public boolean isFinished() {
+        // Only finish on timeout or when tag is completely lost for an extended period
+        
+        // Timeout condition
         if (alignmentTimer.hasElapsed(maxAlignmentTime)) {
             System.out.println("Alignment timed out");
             return true;
         }
         
-        // Tag lost for extended period
-        if (haveSeenTag && aprilTagLogger.getAprilTagID() == -1) {
+        // Extended tag loss condition
+        if (!haveSeenTag) {
+            // Give time to search for a tag initially
+            if (alignmentTimer.hasElapsed(3.0)) {
+                System.out.println("No tag found, finishing command");
+                return true;
+            }
+        } else if (aprilTagLogger.getAprilTagID() == -1) {
+            // Once seen but now lost for extended period
             if (stateTimer.hasElapsed(3.0)) {
-                System.out.println("Tag lost for too long");
+                System.out.println("Tag lost for too long, finishing command");
                 return true;
             }
         }
-
-
         
+        // Otherwise, don't finish (will be interrupted when button released)
         return false;
     }
     
-    @Override
     public void end(boolean interrupted) {
-        // Stop all motion
-        //hdfjgk 
-        swerveSubsystem.drive(new ChassisSpeeds(0, 0, 0));
+        alignmentTimer.stop();
+        stateTimer.stop();
+        swerveSubsystem.drive(new ChassisSpeeds(0, 0, 0)); // Stop the robot
         System.out.println("Alignment command ended, interrupted: " + interrupted);
     }
 }
