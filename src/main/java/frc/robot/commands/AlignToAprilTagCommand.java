@@ -497,6 +497,8 @@ public class AlignToAprilTagCommand extends Command {
                 return true;
             }
         }
+
+
         
         return false;
     }
@@ -504,6 +506,7 @@ public class AlignToAprilTagCommand extends Command {
     @Override
     public void end(boolean interrupted) {
         // Stop all motion
+        //hdfjgk 
         swerveSubsystem.drive(new ChassisSpeeds(0, 0, 0));
         System.out.println("Alignment command ended, interrupted: " + interrupted);
     }
