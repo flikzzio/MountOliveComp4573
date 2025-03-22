@@ -2,7 +2,6 @@ package frc.robot.subsystems;
 
 import edu.wpi.first.networktables.NetworkTable;
 import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.wpilibj.smartdashboard.SmartDashboard;
 
 public class AprilTagLogger {
     private final NetworkTable limelightTable;
@@ -40,15 +39,18 @@ public class AprilTagLogger {
     }
     
     /**
-     * Get the skew or rotation of the target in degrees from t2d array
-     * Index 16 contains targetSkewDegrees
+     * Get target pose rotation (yaw) from the camera space
+     * This replaces the skew function with a direct measurement of the robot's orientation relative to the tag
+     * 
+     * @return The angle in degrees that the robot is oriented from the AprilTag in the camera space
      */
-    public double getAprilTagSkew() {
-        double[] t2d = limelightTable.getEntry("t2d").getDoubleArray(new double[0]);
-        if (t2d.length >= 17) { // Check if array has enough elements
-            return t2d[16]; // targetSkewDegrees is at index 16
+    public double getTargetYaw() {
+        double[] targetpose = limelightTable.getEntry("targetpose_cameraspace").getDoubleArray(new double[6]);
+        if (targetpose.length >= 6) {
+            System.out.println(targetpose[4]);
+            return targetpose[4]; // The 5th value (index 5) is the yaw angle in degrees
         }
-        return 0.0; // Return 0 if data not available
+        return 0.0;
     }
 
     /**
@@ -88,6 +90,22 @@ public class AprilTagLogger {
         
         if (botpose.length == 6) {
             return botpose;
+        } else {
+            return null;
+        }
+    }
+    
+    /**
+     * Get targetpose_cameraspace data (position of target relative to the camera)
+     * This is a new method to get the full targetpose data
+     * @return double array with [x, y, z, roll, pitch, yaw] or null if not available
+     */
+    public double[] getTargetPoseCameraSpace() {
+        double[] defaultValue = new double[0]; // Empty array as default
+        double[] targetpose = limelightTable.getEntry("targetpose_cameraspace").getDoubleArray(defaultValue);
+        
+        if (targetpose.length == 6) {
+            return targetpose;
         } else {
             return null;
         }
@@ -150,55 +168,17 @@ public class AprilTagLogger {
     }
 
     /**
-     * Log all AprilTag data to SmartDashboard
+     * Log all AprilTag data to Shuffleboard
      */
     public void logAprilTagData() {
         // Check if target is detected
         boolean hasTarget = hasTarget();
         
-        // Retrieve basic tag data
-        double tagId = getAprilTagID();
-        double x = getAprilTagX();
-        double y = getAprilTagY();
-        double area = getAprilTagArea();
-        double skew = getAprilTagSkew();
-
-        // Get t2d array and its length
-        double[] t2d = getLimelightArray("t2d");
-        int t2dLength = t2d.length;
+        // Get target pose data
+        double[] targetpose = getTargetPoseCameraSpace();
 
         // Retrieve 3D pose data
         double[] botpose = getBotpose();
         double[] botposeTarget = getBotposeTargetSpace();
-
-        // Post basic data to SmartDashboard
-        SmartDashboard.putBoolean("Tag Detected", hasTarget);
-        SmartDashboard.putNumber("AprilTag ID", tagId);
-        SmartDashboard.putNumber("Limelight X", x);
-        SmartDashboard.putNumber("Limelight Y", y);
-        SmartDashboard.putNumber("Limelight Area", area);
-        SmartDashboard.putNumber("Limelight Skew", skew);
-        SmartDashboard.putNumber("Limelight t2d Length", t2dLength);
-        SmartDashboard.putBoolean("Has 3D Data", botposeTarget != null);
-
-        // Log field position if detected
-        if (botpose != null) {
-            SmartDashboard.putNumber("Field X", botpose[0]);
-            SmartDashboard.putNumber("Field Y", botpose[1]);
-            SmartDashboard.putNumber("Field Z", botpose[2]);
-            SmartDashboard.putNumber("Field Roll", botpose[3]);
-            SmartDashboard.putNumber("Field Pitch", botpose[4]);
-            SmartDashboard.putNumber("Field Yaw", botpose[5]);
-        }
-        
-        // Log target space position if detected
-        if (botposeTarget != null) {
-            SmartDashboard.putNumber("Target X", botposeTarget[0]);
-            SmartDashboard.putNumber("Target Y", botposeTarget[1]);
-            SmartDashboard.putNumber("Target Z", botposeTarget[2]);
-            SmartDashboard.putNumber("Target Roll", botposeTarget[3]);
-            SmartDashboard.putNumber("Target Pitch", botposeTarget[4]);
-            SmartDashboard.putNumber("Target Yaw", botposeTarget[5]);
-        }
     }
 }

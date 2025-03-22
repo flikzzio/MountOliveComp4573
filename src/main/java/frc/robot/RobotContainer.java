@@ -45,7 +45,6 @@ import frc.robot.subsystems.AprilTagLogger;
 import frc.robot.subsystems.Elevator;
 import frc.robot.subsystems.Intake;
 import frc.robot.subsystems.LaserCANSubsystem;
-import frc.robot.subsystems.LimelightMonitor;
 import frc.robot.subsystems.Shooter;
 import frc.robot.subsystems.swervedrive.SwerveSubsystem;
 import swervelib.SwerveInputStream;
@@ -242,7 +241,6 @@ public class RobotContainer
     private final LaserCANSubsystem laserCANSubsystem;
     private final SendableChooser<Command> autoChooser;
     private final TroughShot troughShot;
-    private final LimelightMonitor limelightMonitor = new LimelightMonitor();
 
       //private final XboxController m_driverController = new XboxController(3);
 
