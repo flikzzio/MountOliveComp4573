@@ -7,49 +7,31 @@
         {
           "type": "path",
           "data": {
-            "pathName": "ProcessorStartRightScore"
+            "pathName": "Start Blue Middle Cage"
           }
         },
         {
           "type": "named",
           "data": {
-            "name": "AlignRight"
-          }
-        },
-        {
-          "type": "named",
-          "data": {
-            "name": "ScoreHigh"
+            "name": "Align"
           }
         },
         {
           "type": "path",
           "data": {
-            "pathName": "ProcessorSidePickUp"
-          }
-        },
-        {
-          "type": "named",
-          "data": {
-            "name": "PickUp"
+            "pathName": "Blue Cage Processor"
           }
         },
         {
           "type": "path",
           "data": {
-            "pathName": "ProcessorSideScore"
+            "pathName": "Blue Cage Pickup score again"
           }
         },
         {
           "type": "named",
           "data": {
-            "name": "AlignRight"
-          }
-        },
-        {
-          "type": "named",
-          "data": {
-            "name": "ScoreHigh"
+            "name": "Align"
           }
         }
       ]

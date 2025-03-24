@@ -3,29 +3,29 @@
   "waypoints": [
     {
       "anchor": {
-        "x": 1.6802494920468891,
-        "y": 7.394656621149391
+        "x": 1.6672500000000001,
+        "y": 7.369249999999999
       },
       "prevControl": null,
       "nextControl": {
-        "x": 2.2710705202684904,
-        "y": 6.929564522398707
+        "x": 2.439256453637159,
+        "y": 6.6978965017111305
       },
       "isLocked": false,
-      "linkedName": "FarPickUp"
+      "linkedName": "Blue Cage Pickup"
     },
     {
       "anchor": {
-        "x": 3.837561470731121,
-        "y": 5.5360635703562275
+        "x": 3.36375,
+        "y": 5.88725
       },
       "prevControl": {
-        "x": 3.261116756129933,
-        "y": 6.032352891483272
+        "x": 3.1618970050226527,
+        "y": 6.0527283424237615
       },
       "nextControl": null,
       "isLocked": false,
-      "linkedName": "FarBackScore"
+      "linkedName": "Blue Cage 2nd Score"
     }
   ],
   "rotationTargets": [],
@@ -33,22 +33,22 @@
   "pointTowardsZones": [],
   "eventMarkers": [],
   "globalConstraints": {
-    "maxVelocity": 0.5,
-    "maxAcceleration": 2.5,
-    "maxAngularVelocity": 250.0,
-    "maxAngularAcceleration": 1.0,
+    "maxVelocity": 2.0,
+    "maxAcceleration": 4.0,
+    "maxAngularVelocity": 180.0,
+    "maxAngularAcceleration": 30.0,
     "nominalVoltage": 12.0,
     "unlimited": false
   },
   "goalEndState": {
     "velocity": 0,
-    "rotation": -59.99924644829076
+    "rotation": 119.99999999999999
   },
   "reversed": false,
   "folder": null,
   "idealStartingState": {
     "velocity": 0,
-    "rotation": -53.13010235415593
+    "rotation": 125.00000000000001
   },
   "useDefaultConstraints": true
 }

@@ -27,7 +27,7 @@ public class Robot extends TimedRobot
   private static Robot   instance;
   private        Command m_autonomousCommand;
 
-  private RobotContainer m_robotContainer; {}
+  private RobotContainer m_robotContainer;
 
   private Timer disabledTimer;
 
@@ -146,6 +146,7 @@ public class Robot extends TimedRobot
     // teleop starts running. If you want the autonomous to
     // continue until interrupted by another command, remove
     // this line or comment it out.
+    m_robotContainer.getDrivebase().setAutoMode(false);
     if (m_autonomousCommand != null)
     {
       m_autonomousCommand.cancel();

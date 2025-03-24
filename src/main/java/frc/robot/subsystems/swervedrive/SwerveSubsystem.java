@@ -55,6 +55,15 @@ import swervelib.telemetry.SwerveDriveTelemetry.TelemetryVerbosity;
 
 public class SwerveSubsystem extends SubsystemBase
 {
+  /**
+   * PID Constants for translation
+   */
+  private final PIDConstants translationPID = new PIDConstants(1.0, 0.0, 0.0);
+  
+  /**
+   * PID Constants for rotation
+   */
+  private final PIDConstants rotationPID = new PIDConstants(1, 0.0, 0.0);
 
   /**
    * Swerve drive object.
@@ -74,6 +83,9 @@ public class SwerveSubsystem extends SubsystemBase
   private final double accelerationLimit = 4.0; // m/s² limit
   private final double rotationalAccelerationLimit = 8.0; // rad/s² limit
   private final double dt = 0.02; // Assuming 50Hz update rate
+  
+  // Flag to track if we're in autonomous mode
+  private boolean isAutoRunning = false;
 
   /**
    * Initialize {@link SwerveDrive} with the directory provided.
@@ -115,6 +127,14 @@ public class SwerveSubsystem extends SubsystemBase
     // Add tunable values to SmartDashboard
     SmartDashboard.putNumber("Swerve/AccelLimit", accelerationLimit);
     SmartDashboard.putNumber("Swerve/RotAccelLimit", rotationalAccelerationLimit);
+    
+    // Add PID constants to SmartDashboard for tuning
+    SmartDashboard.putNumber("Swerve/TranslationP", translationPID.kP);
+    SmartDashboard.putNumber("Swerve/TranslationI", translationPID.kI);
+    SmartDashboard.putNumber("Swerve/TranslationD", translationPID.kD);
+    SmartDashboard.putNumber("Swerve/RotationP", rotationPID.kP);
+    SmartDashboard.putNumber("Swerve/RotationI", rotationPID.kI);
+    SmartDashboard.putNumber("Swerve/RotationD", rotationPID.kD);
   }
 
   /**
@@ -147,6 +167,14 @@ public class SwerveSubsystem extends SubsystemBase
     {
       swerveDrive.updateOdometry();
     }
+    
+    // Update odometry visualization
+    SmartDashboard.putData("Field", odomField);
+    odomField.setRobotPose(getPose());
+    
+    // Debug heading values
+    SmartDashboard.putNumber("Swerve/Heading", getHeading().getDegrees());
+    SmartDashboard.putBoolean("Swerve/AutoMode", isAutoRunning);
   }
 
   @Override
@@ -155,20 +183,56 @@ public class SwerveSubsystem extends SubsystemBase
   }
 
   /**
-   * Applies acceleration limiting to make movements smoother
+   * Set auto mode flag to enable/disable special autonomous handling
+   * 
+   * @param enabled Whether auto mode is enabled
+   */
+  public void setAutoMode(boolean enabled) {
+    // Only zero the gyro when entering autonomous mode, not when exiting
+    if (enabled && !isAutoRunning) {
+      // Zero the gyro at the start of autonomous
+      swerveDrive.zeroGyro();
+      DriverStation.reportWarning("Gyro zeroed at start of autonomous", false);
+    }
+    
+    isAutoRunning = enabled;
+    if (enabled) {
+      // Reset previous speeds when starting auto
+      previousSpeeds = new ChassisSpeeds(0, 0, 0);
+    }
+  }
+
+  /**
+   * Applies acceleration limiting to make movements smoother with special handling for autonomous
    * 
    * @param current The current chassis speeds
    * @param target The target chassis speeds
+   * @param isAuto Whether we're in autonomous mode
    * @return The limited chassis speeds
    */
-  private ChassisSpeeds limitAcceleration(ChassisSpeeds current, ChassisSpeeds target) {
+  private ChassisSpeeds limitAcceleration(ChassisSpeeds current, ChassisSpeeds target, boolean isAuto) {
     // Get any tuned values from SmartDashboard (optional)
     double accelLimit = SmartDashboard.getNumber("Swerve/AccelLimit", accelerationLimit);
     double rotAccelLimit = SmartDashboard.getNumber("Swerve/RotAccelLimit", rotationalAccelerationLimit);
     
+    // Lower angular acceleration limit for autonomous
+    if (isAuto) {
+      rotAccelLimit = Math.min(rotAccelLimit, 2.0); // Lower limit for auto
+    }
+    
     double vxDiff = target.vxMetersPerSecond - current.vxMetersPerSecond;
     double vyDiff = target.vyMetersPerSecond - current.vyMetersPerSecond;
     double omegaDiff = target.omegaRadiansPerSecond - current.omegaRadiansPerSecond;
+    
+    // For autonomous, if there's a rotation command and it's small, zero it out
+    if (isAuto && Math.abs(target.omegaRadiansPerSecond) < 0.3) {
+      target = new ChassisSpeeds(
+          target.vxMetersPerSecond,
+          target.vyMetersPerSecond,
+          0.0
+      );
+      omegaDiff = -current.omegaRadiansPerSecond; // Force omega to zero
+    }
     
     // Limit acceleration
     double vxLimited = current.vxMetersPerSecond + 
@@ -180,6 +244,17 @@ public class SwerveSubsystem extends SubsystemBase
                 Math.min(rotAccelLimit * dt, omegaDiff));
     
     return new ChassisSpeeds(vxLimited, vyLimited, omegaLimited);
+  }
+
+  /**
+   * Applies acceleration limiting to make movements smoother
+   * 
+   * @param current The current chassis speeds
+   * @param target The target chassis speeds
+   * @return The limited chassis speeds
+   */
+  private ChassisSpeeds limitAcceleration(ChassisSpeeds current, ChassisSpeeds target) {
+    return limitAcceleration(current, target, isAutoRunning);
   }
 
   /**
@@ -207,7 +282,7 @@ public class SwerveSubsystem extends SubsystemBase
       config = RobotConfig.fromGUISettings();
 
       final boolean enableFeedforward = true;
-      // Configure AutoBuilder last
+      // Configure AutoBuilder with the updated PID constants
       AutoBuilder.configure(
           this::getPose,
           // Robot pose supplier
@@ -216,6 +291,9 @@ public class SwerveSubsystem extends SubsystemBase
           this::getRobotVelocity,
           // ChassisSpeeds supplier. MUST BE ROBOT RELATIVE
           (speedsRobotRelative, moduleFeedForwards) -> {
+            // Set auto mode when running autonomous
+            setAutoMode(true);
+            
             if (enableFeedforward)
             {
               swerveDrive.drive(
@@ -230,11 +308,10 @@ public class SwerveSubsystem extends SubsystemBase
           },
           // Method that will drive the robot given ROBOT RELATIVE ChassisSpeeds. Also optionally outputs individual module feedforwards
           new PPHolonomicDriveController(
-              // PPHolonomicController is the built in path following controller for holonomic drive trains
-              new PIDConstants(5.0, 0.0, 0.0),
-              // Translation PID constants
-              new PIDConstants(5.0, 0.0, 0.0)
-              // Rotation PID constants
+              // Use the updated translation PID constants
+              translationPID,
+              // Use the updated rotation PID constants
+              rotationPID
           ),
           config,
           // The robot configuration
@@ -553,8 +630,8 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public void driveFieldOriented(ChassisSpeeds velocity)
   {
-    // Apply acceleration limiting
-    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity);
+    // Apply acceleration limiting with auto awareness
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity, isAutoRunning);
     previousSpeeds = limitedSpeeds;
     
     // Drive with limited speeds
@@ -580,8 +657,8 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public void drive(ChassisSpeeds velocity)
   {
-    // Apply acceleration limiting
-    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity);
+    // Apply acceleration limiting with auto awareness
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, velocity, isAutoRunning);
     previousSpeeds = limitedSpeeds;
     
     // Drive with limited speeds
@@ -627,10 +704,19 @@ public class SwerveSubsystem extends SubsystemBase
    */
   public void setChassisSpeeds(ChassisSpeeds chassisSpeeds)
   {
-    // Apply acceleration limiting
-    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, chassisSpeeds);
-    previousSpeeds = limitedSpeeds;
+    // Apply acceleration limiting with auto awareness
+    ChassisSpeeds limitedSpeeds = limitAcceleration(previousSpeeds, chassisSpeeds, isAutoRunning);
     
+    // Add small angular velocity deadband for auto mode
+    if (isAutoRunning && Math.abs(limitedSpeeds.omegaRadiansPerSecond) < 0.05) {
+      limitedSpeeds = new ChassisSpeeds(
+          limitedSpeeds.vxMetersPerSecond,
+          limitedSpeeds.vyMetersPerSecond,
+          0.0
+      );
+    }
+  
+    previousSpeeds = limitedSpeeds;
     swerveDrive.setChassisSpeeds(limitedSpeeds);
   }
 
@@ -646,12 +732,14 @@ public class SwerveSubsystem extends SubsystemBase
 
   /**
    * Resets the gyro angle to zero and resets odometry to the same position, but facing toward 0.
+   * This should only be called when explicitly requested by a controller command.
    */
   public void zeroGyro()
   {
     swerveDrive.zeroGyro();
     // Also reset previous speeds when zeroing gyro to prevent unexpected movements
     previousSpeeds = new ChassisSpeeds(0, 0, 0);
+    DriverStation.reportWarning("Gyro manually zeroed by controller command", false);
   }
 
   /**
@@ -701,19 +789,19 @@ public class SwerveSubsystem extends SubsystemBase
     // Apply deadband and smoothing to inputs
     xInput = applyDeadband(xInput, joystickDeadband);
     yInput = applyDeadband(yInput, joystickDeadband);
-    
+
     // Apply input smoothing function
     xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
     yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
-    
+
     Translation2d scaledInputs = new Translation2d(xInput, yInput);
-    
+
     return swerveDrive.swerveController.getTargetSpeeds(scaledInputs.getX(),
-                                                        scaledInputs.getY(),
-                                                        headingX,
-                                                        headingY,
-                                                        getHeading().getRadians(),
-                                                        Constants.MAX_SPEED);
+                                                      scaledInputs.getY(),
+                                                      headingX,
+                                                      headingY,
+                                                      getHeading().getRadians(),
+                                                      Constants.MAX_SPEED);
   }
 
   /**
@@ -730,18 +818,18 @@ public class SwerveSubsystem extends SubsystemBase
     // Apply deadband and smoothing to inputs
     xInput = applyDeadband(xInput, joystickDeadband);
     yInput = applyDeadband(yInput, joystickDeadband);
-    
+
     // Apply input smoothing function
     xInput = Math.signum(xInput) * (0.2 * xInput + 0.8 * Math.pow(Math.abs(xInput), 3));
     yInput = Math.signum(yInput) * (0.2 * yInput + 0.8 * Math.pow(Math.abs(yInput), 3));
-    
+
     Translation2d scaledInputs = new Translation2d(xInput, yInput);
 
     return swerveDrive.swerveController.getTargetSpeeds(scaledInputs.getX(),
-                                                        scaledInputs.getY(),
-                                                        angle.getRadians(),
-                                                        getHeading().getRadians(),
-                                                        Constants.MAX_SPEED);
+                                                      scaledInputs.getY(),
+                                                      angle.getRadians(),
+                                                      getHeading().getRadians(),
+                                                      Constants.MAX_SPEED);
   }
 
   /**
@@ -821,7 +909,7 @@ public class SwerveSubsystem extends SubsystemBase
   {
     return swerveDrive;
   }
-  
+
   /**
    * Method to adjust acceleration limits at runtime.
    * Useful for tuning and testing different values.
@@ -832,5 +920,34 @@ public class SwerveSubsystem extends SubsystemBase
   public void setAccelerationLimits(double linearLimit, double angularLimit) {
     SmartDashboard.putNumber("Swerve/AccelLimit", linearLimit);
     SmartDashboard.putNumber("Swerve/RotAccelLimit", angularLimit);
+  }
+  
+  /**
+   * Method to update PID constants at runtime.
+   * Allows for tuning without redeploying code.
+   * 
+   * @param translationP P constant for translation
+   * @param translationI I constant for translation
+   * @param translationD D constant for translation
+   * @param rotationP P constant for rotation
+   * @param rotationI I constant for rotation
+   * @param rotationD D constant for rotation
+   */
+  public void updatePIDConstants(double translationP, double translationI, double translationD,
+                              double rotationP, double rotationI, double rotationD) {
+    // Update SmartDashboard values
+    SmartDashboard.putNumber("Swerve/TranslationP", translationP);
+    SmartDashboard.putNumber("Swerve/TranslationI", translationI);
+    SmartDashboard.putNumber("Swerve/TranslationD", translationD);
+    SmartDashboard.putNumber("Swerve/RotationP", rotationP);
+    SmartDashboard.putNumber("Swerve/RotationI", rotationI);
+    SmartDashboard.putNumber("Swerve/RotationD", rotationD);
+    
+    // Reconfigure path planner with new PID constants
+    try {
+      setupPathPlanner();
+    } catch (Exception e) {
+      DriverStation.reportError("Failed to update PID constants: " + e.getMessage(), false);
+    }
   }
 }

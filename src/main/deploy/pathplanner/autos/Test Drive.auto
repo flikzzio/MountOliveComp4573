@@ -5,9 +5,15 @@
     "data": {
       "commands": [
         {
+          "type": "named",
+          "data": {
+            "name": "Align"
+          }
+        },
+        {
           "type": "path",
           "data": {
-            "pathName": "MiddeStartRightScore"
+            "pathName": "Test Drive"
           }
         }
       ]

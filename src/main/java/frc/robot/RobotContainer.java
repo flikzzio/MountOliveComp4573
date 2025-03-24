@@ -116,6 +116,7 @@ public class RobotContainer
       public static final double INTAKE_SEQUENCE_COLOR = COLOR_WAVES;
       public static final double REVERSE_INTAKE_COLOR = BREATH_RED;
       public static final double OUTTAKE_COLOR = FLASHING_GOLD;
+      public static final double AUTO_RUNNING_COLOR = SOLID_YELLOW;
       
       /**
        * Creates a new BlinkinSubsystem.
@@ -125,7 +126,7 @@ public class RobotContainer
         // Initialize with solid red
         setPattern(SOLID_RED);
       }
-      
+
       /**
        * Set LED pattern based on preset values
        * @param pattern The pattern value to set
@@ -340,10 +341,11 @@ driveAngularVelocityKeyboard = SwerveInputStream.of(drivebase.getSwerveDrive(),
          new WaitCommand(1.5)));
         NamedCommands.registerCommand("ScoreHigh", new ParallelRaceGroup(new ElevatorUp(elevator, 38),
         new WaitCommand(1.5)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem).andThen(new ElevatorDown(elevator))));
-        NamedCommands.registerCommand(("AlignRight"), new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, true));
-        NamedCommands.registerCommand(("AlignLeft"), new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, false));
+        NamedCommands.registerCommand(("Align"), new AlignToAprilTagCommand(drivebase, apriltaglogger, -1, true));
     }
-    
+    public SwerveSubsystem getDrivebase() {
+        return drivebase;
+      }
     /**
      * Configure the autonomous command chooser with all available autos from PathPlanner
      */
@@ -499,184 +501,186 @@ driveAngularVelocityKeyboard = SwerveInputStream.of(drivebase.getSwerveDrive(),
                             m_blinkin.savePreviousPattern();
                             m_blinkin.setPattern(BlinkinSubsystem.REVERSE_INTAKE_COLOR);
                             }),
+                            Commands.waitUntil(() -> false), // Keep pattern until command ends
+                            Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                            )
+                        )
+                    );
+    
+            // POV Up - ElevatorUp to 38 with outtake sequence, using gold flashing
+            commandController.povUp().whileTrue(
+                Commands.parallel(
+                    new ParallelRaceGroup(new ElevatorUp(elevator, 39),
+                    new WaitCommand(1.3)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)), 
+                    Commands.sequence(
+                        Commands.runOnce(() -> {
+                            m_blinkin.savePreviousPattern();
+                            m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
+                        }),
                         Commands.waitUntil(() -> false), // Keep pattern until command ends
                         Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-                        )
                     )
-                );
-
-        // POV Up - ElevatorUp to 38 with outtake sequence, using gold flashing
-        commandController.povUp().whileTrue(
-            Commands.parallel(
-                new ParallelRaceGroup(new ElevatorUp(elevator, 39),
-                new WaitCommand(1.3)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)), 
-                Commands.sequence(
-                    Commands.runOnce(() -> {
-                        m_blinkin.savePreviousPattern();
-                        m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
-                    }),
-                    Commands.waitUntil(() -> false), // Keep pattern until command ends
-                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
                 )
-            )
-        );
-
-        // POV Left - ElevatorUp to 18 with outtake sequence, using gold flashing
-        commandController.povLeft().whileTrue(
-            Commands.parallel(
-                new ParallelRaceGroup(new ElevatorUp(elevator, 18),
-                new WaitCommand(.7)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)),
-                Commands.sequence(
-                    Commands.runOnce(() -> {
-                        m_blinkin.savePreviousPattern();
-                        m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
-                    }),
-                    Commands.waitUntil(() -> false), // Keep pattern until command ends
-                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-                )
-            )
-        );
-      
-        // POV Right - ElevatorUp to 5 with outtake sequence, using gold flashing
-        commandController.povRight().whileTrue(
-            Commands.parallel(
-                new ParallelRaceGroup(new ElevatorUp(elevator, 5),
-                new WaitCommand(.3)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)),
-                Commands.sequence(
-                    Commands.runOnce(() -> {
-                        m_blinkin.savePreviousPattern();
-                        m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
-                    }),
-                    Commands.waitUntil(() -> false), // Keep pattern until command ends
-                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-                )
-            )
-        );
-
-        // Driver Controls - Only integrate LEDs for significant actions
-        
-        // A button - Zero gyro with a quick rainbow pattern
-        driverXbox.a().onTrue(
-            Commands.sequence(
-                Commands.runOnce(() -> {
-                    m_blinkin.savePreviousPattern();
-                    m_blinkin.setPattern(BlinkinSubsystem.RAINBOW);
-                }),
-                Commands.runOnce(drivebase::zeroGyro),
-                Commands.waitSeconds(0.5),  // Show rainbow briefly
-                Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-            )
-        );
-        
-        // Left Bumper - Lock with twinkles pattern
-        driverXbox.leftBumper().whileTrue(
-            Commands.parallel(
-                Commands.runOnce(drivebase::lock, drivebase).repeatedly(),
-                Commands.sequence(
-                    Commands.runOnce(() -> {
-                        m_blinkin.savePreviousPattern();
-                        m_blinkin.setPattern(BlinkinSubsystem.TWINKLES);
-                    }),
-                    Commands.waitUntil(() -> false), // Keep pattern until command ends
-                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-                )
-            )
-        );
-        
-        // Start button - reset to default drive mode
-        driverXbox.start().onTrue(
-            Commands.sequence(
-                Commands.runOnce(() -> {
-                    m_blinkin.savePreviousPattern();
-                    m_blinkin.setPattern(BlinkinSubsystem.CONFETTI);
-                }),
-                drivebase.driveFieldOriented(driveAngularVelocity),
-                Commands.waitSeconds(0.5),
-                Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
-            )
-        );
-
-        // Remaining driver controls kept as in original code
-        Command driveFieldOrientedDirectAngle      = drivebase.driveFieldOriented(driveDirectAngle);
-        Command driveFieldOrientedAnglularVelocity = drivebase.driveFieldOriented(driveAngularVelocity);
-        Command driveRobotOrientedAngularVelocity  = drivebase.driveFieldOriented(driveRobotOriented);
-        Command driveSetpointGen = drivebase.driveWithSetpointGeneratorFieldRelative(
-            driveDirectAngle);
-        Command driveFieldOrientedDirectAngleKeyboard      = drivebase.driveFieldOriented(driveDirectAngleKeyboard);
-        Command driveFieldOrientedAnglularVelocityKeyboard = drivebase.driveFieldOriented(driveAngularVelocityKeyboard);
-        Command driveSetpointGenKeyboard = drivebase.driveWithSetpointGeneratorFieldRelative(
-            driveDirectAngleKeyboard);
-
-        if (RobotBase.isSimulation())
-        {
-          drivebase.setDefaultCommand(driveFieldOrientedDirectAngleKeyboard);
-        } else
-        {
-          drivebase.setDefaultCommand(driveFieldOrientedAnglularVelocity);
-        }
-
-        if (Robot.isSimulation())
-        {
-          driveDirectAngleKeyboard.driveToPose(() -> new Pose2d(new Translation2d(9, 3),
-                                                                Rotation2d.fromDegrees(90)),
-                                               new ProfiledPIDController(5,
-                                                                         0,
-                                                                         0,
-                                                                         new Constraints(5,
-                                                                                         3)),
-                                               new ProfiledPIDController(5,
-                                                                         0,
-                                                                         0,
-                                                                         new Constraints(
-                                                                             Math.toRadians(
-                                                                                 360),
-                                                                             Math.toRadians(
-                                                                                 90))));
-          driverXbox.start().onTrue(Commands.runOnce(() -> drivebase.resetOdometry(new Pose2d(3, 3, new Rotation2d()))));
-          driverXbox.button(1).whileTrue(drivebase.sysIdDriveMotorCommand());
-          driverXbox.button(2).whileTrue(Commands.runEnd(() -> driveDirectAngleKeyboard.driveToPoseEnabled(true),
-                                                         () -> driveDirectAngleKeyboard.driveToPoseEnabled(false)));
-
-        }
-        if (DriverStation.isTest())
-        {
-          drivebase.setDefaultCommand(driveFieldOrientedAnglularVelocity); // Overrides drive command above!
-
-          driverXbox.x().whileTrue(Commands.runOnce(drivebase::lock, drivebase).repeatedly());
-          driverXbox.y().whileTrue(drivebase.driveToDistanceCommand(1.0, 0.2));
-          driverXbox.start().onTrue((Commands.runOnce(drivebase::zeroGyro)));
-          driverXbox.back().whileTrue(drivebase.centerModulesCommand());
-        }
-    }
-
-    /**
-     * Use this to pass the autonomous command to the main {@link Robot} class.
-     *
-     * @return the command to run in autonomous
-     */
-    public Command getAutonomousCommand()
-    {
-        // Return the selected command from the chooser
-        return autoChooser.getSelected();
-        // return new AlignToAprilTagCommand(drivebase, apriltaglogger);
-    }
-
-    public void setMotorBrake(boolean brake)
-    {
-        drivebase.setMotorBrake(brake);
-    }
+            );
     
-    public void setLEDsBasedOnState(boolean isLowBattery, boolean hasError) {
-        if (hasError) {
-            // Flash red if there's an error
-            m_blinkin.setPattern(BlinkinSubsystem.FLASHING_RED);
-        } else if (isLowBattery) {
-            // Heartbeat red for low battery
-            m_blinkin.setPattern(BlinkinSubsystem.HEARTBEAT_RED);
-        } else {
-            // Otherwise, show solid red
-            m_blinkin.setPattern(BlinkinSubsystem.SOLID_RED);
+            // POV Left - ElevatorUp to 18 with outtake sequence, using gold flashing
+            commandController.povLeft().whileTrue(
+                Commands.parallel(
+                    new ParallelRaceGroup(new ElevatorUp(elevator, 18),
+                    new WaitCommand(.7)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)),
+                    Commands.sequence(
+                        Commands.runOnce(() -> {
+                            m_blinkin.savePreviousPattern();
+                            m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
+                        }),
+                        Commands.waitUntil(() -> false), // Keep pattern until command ends
+                        Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                    )
+                )
+            );
+          
+            // POV Right - ElevatorUp to 5 with outtake sequence, using gold flashing
+            commandController.povRight().whileTrue(
+                Commands.parallel(
+                    new ParallelRaceGroup(new ElevatorUp(elevator, 5),
+                    new WaitCommand(.3)).andThen(new OuttakeSequence(intake, shooter, laserCANSubsystem)),
+                    Commands.sequence(
+                        Commands.runOnce(() -> {
+                            m_blinkin.savePreviousPattern();
+                            m_blinkin.setPattern(BlinkinSubsystem.OUTTAKE_COLOR);
+                        }),
+                        Commands.waitUntil(() -> false), // Keep pattern until command ends
+                        Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                    )
+                )
+            );
+    
+            // Driver Controls - Only integrate LEDs for significant actions
+            
+            // A button - Zero gyro with a quick rainbow pattern
+            driverXbox.a().onTrue(
+                Commands.sequence(
+                    Commands.runOnce(() -> {
+                        m_blinkin.savePreviousPattern();
+                        m_blinkin.setPattern(BlinkinSubsystem.RAINBOW);
+                    }),
+                    Commands.runOnce(drivebase::zeroGyro),
+                    Commands.waitSeconds(0.5),  // Show rainbow briefly
+                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                )
+            );
+            
+            // Left Bumper - Lock with twinkles pattern
+            driverXbox.leftBumper().whileTrue(
+                Commands.parallel(
+                    Commands.runOnce(drivebase::lock, drivebase).repeatedly(),
+                    Commands.sequence(
+                        Commands.runOnce(() -> {
+                            m_blinkin.savePreviousPattern();
+                            m_blinkin.setPattern(BlinkinSubsystem.TWINKLES);
+                        }),
+                        Commands.waitUntil(() -> false), // Keep pattern until command ends
+                        Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                    )
+                )
+            );
+            
+            // Start button - reset to default drive mode
+            driverXbox.start().onTrue(
+                Commands.sequence(
+                    Commands.runOnce(() -> {
+                        m_blinkin.savePreviousPattern();
+                        m_blinkin.setPattern(BlinkinSubsystem.CONFETTI);
+                    }),
+                    drivebase.driveFieldOriented(driveAngularVelocity),
+                    Commands.waitSeconds(0.5),
+                    Commands.runOnce(() -> m_blinkin.restorePreviousPattern())
+                )
+            );
+    
+            // Remaining driver controls kept as in original code
+            Command driveFieldOrientedDirectAngle      = drivebase.driveFieldOriented(driveDirectAngle);
+            Command driveFieldOrientedAnglularVelocity = drivebase.driveFieldOriented(driveAngularVelocity);
+            Command driveRobotOrientedAngularVelocity  = drivebase.driveFieldOriented(driveRobotOriented);
+            Command driveSetpointGen = drivebase.driveWithSetpointGeneratorFieldRelative(
+                driveDirectAngle);
+            Command driveFieldOrientedDirectAngleKeyboard      = drivebase.driveFieldOriented(driveDirectAngleKeyboard);
+            Command driveFieldOrientedAnglularVelocityKeyboard = drivebase.driveFieldOriented(driveAngularVelocityKeyboard);
+            Command driveSetpointGenKeyboard = drivebase.driveWithSetpointGeneratorFieldRelative(
+                driveDirectAngleKeyboard);
+    
+            if (RobotBase.isSimulation())
+            {
+              drivebase.setDefaultCommand(driveFieldOrientedDirectAngleKeyboard);
+            } else
+            {
+              drivebase.setDefaultCommand(driveFieldOrientedAnglularVelocity);
+            }
+    
+            if (Robot.isSimulation())
+            {
+              driveDirectAngleKeyboard.driveToPose(() -> new Pose2d(new Translation2d(9, 3),
+                                                                    Rotation2d.fromDegrees(90)),
+                                                   new ProfiledPIDController(5,
+                                                                             0,
+                                                                             0,
+                                                                             new Constraints(5,
+                                                                                             3)),
+                                                   new ProfiledPIDController(5,
+                                                                             0,
+                                                                             0,
+                                                                             new Constraints(
+                                                                                 Math.toRadians(
+                                                                                     360),
+                                                                                 Math.toRadians(
+                                                                                     90))));
+              driverXbox.start().onTrue(Commands.runOnce(() -> drivebase.resetOdometry(new Pose2d(3, 3, new Rotation2d()))));
+              driverXbox.button(1).whileTrue(drivebase.sysIdDriveMotorCommand());
+              driverXbox.button(2).whileTrue(Commands.runEnd(() -> driveDirectAngleKeyboard.driveToPoseEnabled(true),
+                                                             () -> driveDirectAngleKeyboard.driveToPoseEnabled(false)));
+    
+            }
+            if (DriverStation.isTest())
+            {
+              drivebase.setDefaultCommand(driveFieldOrientedAnglularVelocity); // Overrides drive command above!
+    
+              driverXbox.x().whileTrue(Commands.runOnce(drivebase::lock, drivebase).repeatedly());
+              driverXbox.y().whileTrue(drivebase.driveToDistanceCommand(1.0, 0.2));
+              driverXbox.start().onTrue((Commands.runOnce(drivebase::zeroGyro)));
+              driverXbox.back().whileTrue(drivebase.centerModulesCommand());
+            }
+        }
+    
+        /**
+         * Use this to pass the autonomous command to the main {@link Robot} class.
+         *
+         * @return the command to run in autonomous
+         */
+        public Command getAutonomousCommand()
+        {
+            // Set the drivebase to auto mode
+            drivebase.setAutoMode(true);
+            
+
+                return autoChooser.getSelected();
+
+        }
+    
+        public void setMotorBrake(boolean brake)
+        {
+            drivebase.setMotorBrake(brake);
+        }
+        
+        public void setLEDsBasedOnState(boolean isLowBattery, boolean hasError) {
+            if (hasError) {
+                // Flash red if there's an error
+                m_blinkin.setPattern(BlinkinSubsystem.FLASHING_RED);
+            } else if (isLowBattery) {
+                // Heartbeat red for low battery
+                m_blinkin.setPattern(BlinkinSubsystem.HEARTBEAT_RED);
+            } else {
+                // Otherwise, show solid red
+                m_blinkin.setPattern(BlinkinSubsystem.SOLID_RED);
+            }
         }
     }
-    
-}
