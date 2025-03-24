@@ -42,6 +42,7 @@ import frc.robot.commands.ShooterIn;
 import frc.robot.commands.ShooterOut;
 import frc.robot.commands.TroughShot;
 import frc.robot.subsystems.AprilTagLogger;
+import frc.robot.subsystems.CameraSubsystem;
 import frc.robot.subsystems.Elevator;
 import frc.robot.subsystems.Intake;
 import frc.robot.subsystems.LaserCANSubsystem;
@@ -242,6 +243,7 @@ public class RobotContainer
     private final LaserCANSubsystem laserCANSubsystem;
     private final SendableChooser<Command> autoChooser;
     private final TroughShot troughShot;
+    private final CameraSubsystem cameraSubsystem;
 
       //private final XboxController m_driverController = new XboxController(3);
 
@@ -276,6 +278,7 @@ public class RobotContainer
      */
     public RobotContainer()
     {
+        cameraSubsystem = new CameraSubsystem();
         elevator = new Elevator();
         m_blinkin = new BlinkinSubsystem();
         shooter = new Shooter();

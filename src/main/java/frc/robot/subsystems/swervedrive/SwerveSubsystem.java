@@ -58,12 +58,12 @@ public class SwerveSubsystem extends SubsystemBase
   /**
    * PID Constants for translation
    */
-  private final PIDConstants translationPID = new PIDConstants(1.0, 0.0, 0.0);
+  private final PIDConstants translationPID = new PIDConstants(0.0, 0.0, 0.0);
   
   /**
    * PID Constants for rotation
    */
-  private final PIDConstants rotationPID = new PIDConstants(1, 0.0, 0.0);
+  private final PIDConstants rotationPID = new PIDConstants(0.0, 0.0, 0.0);
 
   /**
    * Swerve drive object.
