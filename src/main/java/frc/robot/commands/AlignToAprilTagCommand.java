@@ -43,6 +43,14 @@ public class AlignToAprilTagCommand extends Command {
     private double lastValidYaw = 0;
     private double lastValidX = 0; // Track last X position
     
+    // Additional state variables for rightward movement
+    private boolean targetAreaReached = false;
+    private boolean rightwardMoveCompleted = false;
+    private Timer rightwardMoveTimer = new Timer();
+    private final double RIGHTWARD_MOVE_TIME = 1.5; // Time to move right (adjust as needed)
+    private final double RIGHTWARD_MOVE_SPEED = 0.3; // Speed for rightward movement
+    private final double RIGHT_MOVE_TARGET_AREA = 23.0; // Target area threshold for starting rightward movement
+    
     public AlignToAprilTagCommand(SwerveSubsystem swerveSubsystem, AprilTagLogger aprilTagLogger) {
         this(swerveSubsystem, aprilTagLogger, -1, true);
     } 
@@ -88,6 +96,11 @@ public class AlignToAprilTagCommand extends Command {
         haveSeenTag = false;
         lastValidYaw = 0;
         lastValidX = 0;
+        
+        // Reset rightward movement state
+        targetAreaReached = false;
+        rightwardMoveCompleted = false;
+        rightwardMoveTimer.reset();
         
         if (findClosestTag) {
             findClosestAprilTag();
@@ -138,7 +151,37 @@ public class AlignToAprilTagCommand extends Command {
         double strafeSpeed = 0;
         double forwardSpeed = 0;
         
-        // Handle tag detection
+        // Check if area threshold for rightward movement has been reached
+        if (area >= RIGHT_MOVE_TARGET_AREA && !targetAreaReached) {
+            targetAreaReached = true;
+            rightwardMoveTimer.reset();
+            rightwardMoveTimer.start();
+            System.out.println("TARGET AREA " + RIGHT_MOVE_TARGET_AREA + " REACHED: Starting rightward movement");
+        }
+        
+        // Execute the rightward movement if area threshold has been reached
+        if (targetAreaReached && !rightwardMoveCompleted) {
+            // Stop any other movement and focus on moving right
+            rotationSpeed = 0;
+            forwardSpeed = 0;
+            strafeSpeed = RIGHTWARD_MOVE_SPEED; // Positive value moves right
+            
+            // Track movement completion
+            if (rightwardMoveTimer.hasElapsed(RIGHTWARD_MOVE_TIME)) {
+                rightwardMoveCompleted = true;
+                System.out.println("RIGHTWARD MOVEMENT COMPLETED");
+            }
+            
+            // Update dashboard
+            SmartDashboard.putString("Alignment State", "MOVING_RIGHT");
+            
+            // Send movement to the robot
+            ChassisSpeeds speeds = new ChassisSpeeds(-forwardSpeed, strafeSpeed, rotationSpeed);
+            swerveSubsystem.drive(speeds);
+            return; // Skip regular alignment while doing rightward movement
+        }
+        
+        // Handle tag detection for normal alignment
         boolean tagVisible = (tagId != -1) && (targetTagId == -1 || tagId == targetTagId);
         
         if (tagVisible) {
@@ -393,6 +436,12 @@ public class AlignToAprilTagCommand extends Command {
     public boolean isFinished() {
         // Only finish on timeout or when tag is completely lost for an extended period
         
+        // Also finish when rightward movement is complete
+        if (targetAreaReached && rightwardMoveCompleted) {
+            System.out.println("Command finishing after completing rightward movement");
+            return true;
+        }
+        
         // Timeout condition
         if (alignmentTimer.hasElapsed(maxAlignmentTime)) {
             System.out.println("Alignment timed out");
@@ -422,6 +471,7 @@ public class AlignToAprilTagCommand extends Command {
     public void end(boolean interrupted) {
         alignmentTimer.stop();
         stateTimer.stop();
+        rightwardMoveTimer.stop();
         swerveSubsystem.drive(new ChassisSpeeds(0, 0, 0)); // Stop the robot
         System.out.println("Alignment command ended, interrupted: " + interrupted);
     }

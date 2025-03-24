@@ -1,0 +1,54 @@
+{
+  "version": "2025.0",
+  "waypoints": [
+    {
+      "anchor": {
+        "x": 3.51,
+        "y": 5.34125
+      },
+      "prevControl": null,
+      "nextControl": {
+        "x": 2.8948040768858014,
+        "y": 6.073545103468805
+      },
+      "isLocked": false,
+      "linkedName": null
+    },
+    {
+      "anchor": {
+        "x": 1.6672500000000001,
+        "y": 7.369249999999999
+      },
+      "prevControl": {
+        "x": 1.3895521953662417,
+        "y": 7.664370732654941
+      },
+      "nextControl": null,
+      "isLocked": false,
+      "linkedName": "Blue Cage Pickup"
+    }
+  ],
+  "rotationTargets": [],
+  "constraintZones": [],
+  "pointTowardsZones": [],
+  "eventMarkers": [],
+  "globalConstraints": {
+    "maxVelocity": 2.0,
+    "maxAcceleration": 4.0,
+    "maxAngularVelocity": 180.0,
+    "maxAngularAcceleration": 30.0,
+    "nominalVoltage": 12.0,
+    "unlimited": false
+  },
+  "goalEndState": {
+    "velocity": 0,
+    "rotation": 125.00000000000001
+  },
+  "reversed": false,
+  "folder": null,
+  "idealStartingState": {
+    "velocity": 0,
+    "rotation": 120.0685828218624
+  },
+  "useDefaultConstraints": true
+}

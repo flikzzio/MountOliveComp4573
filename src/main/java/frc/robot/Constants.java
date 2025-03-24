@@ -46,6 +46,10 @@ public static final class ElevatorConstants {
   
   // Current limit for the motors (amps)
   public static final int CURRENT_LIMIT = 30;
+
+  public static final double LOW_SETPOINT = 5.0;
+    public static final double MID_SETPOINT = 20.0;
+    public static final double HIGH_SETPOINT = 38.0;
 }
   public static final class DrivebaseConstants
   {
@@ -53,6 +57,46 @@ public static final class ElevatorConstants {
     // Hold time on motor brakes when disabled
     public static final double WHEEL_LOCK_TIME = 10; // seconds
   }
+  public static final class IntakeConstants {
+    // Motor IDs
+    public static final int INTAKE_MOTOR_ID = 10;
+    public static final int PIVOT_MOTOR_ID = 11;
+    
+    // Encoder configuration
+    public static final int ABSOLUTE_ENCODER_PORT = 0;
+    public static final double ABSOLUTE_ENCODER_OFFSET = 0.0; // Adjust based on actual zero position
+    public static final double PIVOT_GEAR_RATIO = 100.0; // Example gear ratio (adjust accordingly)
+    
+    // Current limits
+    public static final int INTAKE_CURRENT_LIMIT = 30;
+    public static final int PIVOT_CURRENT_LIMIT = 20;
+    
+    // PID values
+    public static final double PIVOT_P = 0.05;
+    public static final double PIVOT_I = 0.0;
+    public static final double PIVOT_D = 0.0;
+    public static final double POSITION_TOLERANCE = 2.0; // Degrees
+    
+    // Motor output limits
+    public static final double MAX_PIVOT_OUTPUT = 0.7;
+    
+    // Angle limits and presets
+    public static final double MIN_ANGLE = 0.0;   // Minimum allowed angle
+    public static final double MAX_ANGLE = 120.0; // Maximum allowed angle
+    
+    // Preset positions (in degrees)
+    public static final double STOWED_ANGLE = 0;
+    public static final double GROUND_PICKUP_ANGLE = 110.0;
+    public static final double HUMAN_PLAYER_ANGLE = 45.0;
+    public static final double SCORING_ANGLE = 90.0;
+    
+    // Intake speeds
+    public static final double INTAKE_SPEED = 0.8;
+    public static final double EJECT_SPEED = -0.6;
+
+   
+  }
+ 
 
   public static class OperatorConstants
   {
